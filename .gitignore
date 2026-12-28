@@ -1,0 +1,12 @@
+/build/
+/.xmake/
+/.vs/
+/vsxmake*/
+/lib/
+*.user
+*.suo
+*.pdb
+*.ilk
+*.exp
+*.lib
+*.dll

@@ -1,0 +1,74 @@
+#pragma once
+
+// Settings live in Data/SKSE/Plugins/RoadsideEncounters.ini and are editable in-game through SKSE Menu Framework.
+//
+// Threading: the live instance (Get()) is only touched on the main thread. Other threads (the menu runs on the
+// render thread) read it through Copy() and change it through Travel::ApplySettings().
+struct Settings
+{
+	// ---------------------------------------------------------------- [General]
+	bool enabled{ true };
+	bool dryRun{ false };              // compute and report the plan, but never change the travel
+	bool notify{ true };               // on-screen messages
+	bool interceptScripted{ true };    // Game.FastTravel from scripts (carriages, travel mods)
+	bool forceAmbush{ false };         // testing: every eligible trip is ambushed
+	bool trace{ false };
+	bool debugLog{ false };
+
+	// -------------------------------------------------------------- [Difficulty]
+	int   preset{ 1 };  // 0 Easy, 1 Normal, 2 Hard, 3 Brutal, 4 Custom
+	float chanceDay{ 20.0f };
+	float chanceNight{ 35.0f };
+	int   minEnemies{ 2 };
+	int   maxEnemies{ 3 };
+	int   nightExtraEnemies{ 1 };
+	float levelMinMult{ 0.7f };  // enemy level relative to the player's level
+	float levelMaxMult{ 1.3f };
+	float nightLevelBonus{ 0.2f };  // added to both multipliers at night
+	bool  longerTripsRiskier{ true };
+	float nightStartHour{ 20.0f };
+	float nightEndHour{ 6.0f };
+
+	// ----------------------------------------------------------------- [Route]
+	float minTripDistance{ 12000.0f };
+	float landingClearance{ 24.0f };  // above the navmesh
+	float ambushMinFraction{ 0.12f };
+	float ambushMaxFraction{ 0.88f };
+	float safeZoneRadius{ 7000.0f };  // around city markers; towns and villages use a fraction of it
+
+	// --------------------------------------------------------------- [Features]
+	bool  followerScaling{ false };
+	float followerBonusPercent{ 3.0f };
+	bool  campsEnabled{ false };
+	float campRadius{ 6000.0f };
+	float campBonusPercent{ 20.0f };
+	float campAmbushShare{ 60.0f };
+	bool  simulateTime{ false };
+	float unitsPerGameHour{ 45000.0f };  // road distance covered in one in-game hour
+	bool  invulnerable{ true };
+	float invulnerableSeconds{ 5.0f };
+
+	// -------------------------------------------------------------------- [Pool]
+	bool  allowHumans{ true };
+	bool  allowAnimals{ true };
+	bool  allowUndead{ true };
+	bool  allowDaedra{ true };
+	bool  allowDragons{ false };
+	bool  allowOther{ true };
+	float scanRadius{ 12000.0f };  // how far from the ambush point the local inhabitants are read
+	std::vector<std::string> fallbackPool;
+
+	// ----------------------------------------------------------- [Road database]
+	std::string roadTextureKeywords{ "road,path,cobble,trail,wheelrut" };
+	int         textureMinWeight{ 35 };
+	int         buildThreads{ 2 };
+
+	static Settings& Get();
+	static Settings  Copy();
+	static Settings  Defaults();
+	static void      Replace(Settings a_new);
+	static bool      LoadFromIni();
+	static void      ApplyLogLevel();
+	void             Save() const;
+	void             ApplyPreset(int a_preset);
+};

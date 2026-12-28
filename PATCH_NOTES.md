@@ -1,0 +1,175 @@
+## 0.4.0 — renamed to Roadside Encounters
+
+- The mod is now Roadside Encounters: `RoadsideEncounters.dll`, `RoadsideEncounters.ini`, the data folder `SKSE/Plugins/RoadsideEncounters/`, `RoadsideEncounters.log`, and the SKSE co-save ID `RSEN`.
+- On-screen, menu and INI comment text says "encounter" instead of "ambush". INI key names are unchanged.
+- All documentation is in English.
+- Remove `FastTravelAmbush.dll` before installing; both would intercept fast travel. Earlier entries below use the old name.
+
+## 0.3.2 — Sky Above integration, written against its source
+
+Do not use 0.3.1 together with Sky Above: its carriage hook patched the vtable of Sky Above's `Game.FastTravel` wrapper, writing past the end of that table in `SeamlessFastTravel.dll` (possible crash).
+
+- `Game.FastTravel` is now wrapped with this plugin's own function object instead of a vtable patch, so it nests with Sky Above's wrapper.
+- Both travel hooks are installed just after every plugin has handled `kDataLoaded` (where Sky Above installs its own), so this plugin runs first. Sky Above then reads the moved destination and flies there.
+- Sky Above follows a linked reference from any destination; that reference is moved too, also for carriage destinations that are not map markers.
+- A long flight no longer times out while the camera is away.
+- No Sky Above code is used.
+
+Not yet tested in game.
+
+## 0.3.1 — walled cities and camera-flight travel mods
+
+### Fixed
+
+- Fast travel out of a walled city (Whiterun, Solitude and the like, or a city added by a mod) never produced an ambush: the city is its own worldspace, so the trip was treated as crossing worlds. The route now starts at the city's fast travel point, or at its gate, or where the player entered.
+
+### Sky Above (Seamless Fast Travel): not yet tested with the mod
+
+- The map confirmation is now hooked when the map is first opened, and `Game.FastTravel` when a game is loaded, so this plugin decides the destination before a travel mod that wraps the same calls reads it.
+- The map marker is moved together with the landing reference, so a mod that aims its camera at the marker flies to the ambush point. Both are put back after landing.
+- Enemies, immunity and the restore wait until the travel camera is back on the player and controls are enabled (90 s at most).
+- A confirmation passed on a second time no longer rolls a new plan, including for trips with no ambush.
+
+## 0.3.0 — road database, safe placement and carriage interception rewritten
+
+### Why the 0.2.9 scan never became READY (from the supplied log)
+
+- All 3440 plugins parsed and 66,777 LAND records were found, but 22,379 of them failed with "could not resolve exterior cell context": the scanner looked the CELL up in the running game, which returns nothing for cells that were never loaded.
+- Any single failure blocked READY, so no cache was written and every start scanned again. The LAND counter in the menu only counted successes.
+- It was also slow: the game thread handled 8 LAND records per frame.
+
+### Road database
+
+- Read entirely from the plugin files on background threads (worldspaces, cells, textures, landscape, navmesh, placed actors). No runtime form lookups per cell. A bad record is counted and skipped instead of blocking everything.
+- A road is a road-textured sample or a Preferred navmesh triangle. Walkability comes from the navmesh, so landing and spawn points are no longer inside rocks.
+- Cached in `RoadData.bin`; rebuilt when the plugin list, a plugin file or the road options change. `RoadData.txt` and `RoadMap_*.bmp` show what was found.
+- Routes are searched on a walkable grid that prefers roads, replacing the point graph that could be disconnected.
+
+### Travel
+
+- The whole plan (road, chance, spot, enemies) is made before the landing reference is moved. If no enemy or safe spot exists, the trip is left alone.
+- Carriages and script travel: `Game.FastTravel` is hooked; `PositionPlayerEvent::kPre` remains as a fallback.
+- A moved destination is recorded in the SKSE co-save and put back.
+- No ambush near cities, towns and villages. Walled cities and travel started indoors use the outdoor position.
+
+### Enemies, features
+
+- Candidates are the hostile actors placed around the ambush point by the active plugins, resolved through leveled templates. A group is built around one leader and its faction allies.
+- Night raises chance, enemy count and level. Followers are ghosted during arrival immunity.
+- Travel time is now computed from road distance (`fUnitsPerGameHour`).
+
+### Removed
+
+- Runtime LAND scanner, texture learner, manual road recorder, `.roads` files and the plugin-wide NPC catalogue.
+
+### Verification
+
+- Core logic: automated tests with synthetic plugins (`tests/`). All game-facing files type-check against CommonLibSSE-NG v22.4.0 with clang.
+- Not compiled with MSVC, not linked, not run in the game.
+
+## 0.2.9 — pinned Windows zlib dependency
+
+- Pinned the plugin LAND scanner dependency to xmake-managed static `zlib 1.3.1` and set `system = false`, preventing an unrelated system/MSYS zlib discovery from leaving `zlib.h` unavailable to MSVC.
+- Extended `Setup-Dependencies.ps1` to install the package explicitly with `xrepo install -p windows -a x64 -f "shared=false" "zlib 1.3.1"` and fail with a clear message if package installation fails.
+- Updated build instructions to reconfigure with `xmake f -c` before building, clearing stale dependency/configuration state.
+
+## 0.2.8 — global plugin LAND database and terrain-safe road extraction
+
+- Replaced the exploration-dependent primary road bootstrap with an offline byte parser for every active ESM/ESP/ESL in `TESDataHandler::files`. The worker reads plugin bytes through `Data/<plugin>`; it does not load Skyrim cells. The parser follows WRLD exterior blocks/sub-blocks and CELL temporary child group type 9, extracting LAND `VHGT`, `BTXT`, `ATXT`, and `VTXT` subrecords.
+- Added support for zlib-compressed plugin records and `XXXX` extended subrecord sizes. Partial LAND overrides without VHGT retain the previous complete height/road geometry. Later complete LAND overrides replace the winning cell geometry; deleted LAND removes earlier cell geometry when the context still resolves.
+- Main-thread processing resolves raw WRLD/CELL/LTEX FormIDs using the owning plugin, composes overlay alpha in reverse layer order, reconstructs 33x33 terrain height samples, filters high-slope/high-relief samples, thins road masks, and stitches compatible centerline fragments across cell seams.
+- Added global cache `GlobalPluginLand.roads` with load-order/settings fingerprint plus output-file size/hash validation. An incomplete plugin scan, malformed LAND payload, or unresolved non-deleted LAND cell context prevents the database from reporting READY; travel remains vanilla rather than silently using partial global coverage.
+- Added a 45% per-quadrant coverage filter to reject broad generic ground textures that would otherwise be skeletonized as false roads. Default texture keywords now include specific `dirt02`, `dirtpath`, `grounddirt`, `cobble`, and `stonepath` aliases seen in landscape assets, but not generic `dirt`.
+- Tightened terrain surface filtering to 22-degree slope / 110-unit local relief, including cell borders, and raised default landing clearance to 280 units to reduce clipping. This remains a terrain-height heuristic; it cannot detect all placed rock meshes or prove navmesh walkability.
+- Added `tests/` smoke-test fixtures for group type 9 LAND nesting, compressed records, `XXXX`, and partial overrides. Standalone parser smoke test passed with GCC and zlib. Full MSVC 14.51 compilation and in-game global scan/arrival tests remain unverified.
+- Bumped project version to 0.2.8, loaded-LAND cache schema to 7, and global LAND cache schema to 5.
+
+## 0.2.7 — safe encounter actor creation (crash hotfix)
+
+- Removed the level-retry spawn loop that created actors and immediately called `Disable()` + `SetDelete(true)` for out-of-range levels. Those deleted actors could still be referenced by asynchronous movement/physics tasks.
+- Filtered candidate base forms by static base level before creating references. Leveled and player-level-mult bases remain eligible for engine-side resolution. If all static candidates are outside the configured range, only the closest level(s) are used; the mod no longer creates throwaway actors.
+- Encounter actors are now created directly at their final position using `TESDataHandler::CreateReferenceAtLocation` in the currently attached exterior cell, instead of spawning at the player and immediately relocating them with `SetPosition`.
+- Combat initiation is deferred and staggered on later main-thread updates until both actor 3D and its Havok character controller are available. Pending work uses `ObjectRefHandle` and expires safely without deleting the actor.
+- Local and plugin-wide animal candidates must have Aggressive, Very Aggressive, or Frenzied AI aggression. Passive wildlife such as goats and deer is no longer selected as a road ambusher solely because a broad actor/faction hostility check reports hostility.
+- Runtime validation is still required. The supplied dumps show the engine crashing in an asynchronous movement task while processing a `kDeleted` Goat/Deer; this change removes the mod's immediate-delete path and passive-wildlife false positives, but does not prove that it is the only interacting cause.
+- Bumped project version to 0.2.7.
+
+## 0.2.6 — CommonLibSSE-NG v22.4.0 compile fix
+
+- Fixed MSVC C2440 emitted from `BSSimpleList<RE::GROUP_REACTION*>::begin() const` when range-iterating the const `TESFaction::reactions` member.
+- `GetPlayerFactionRelation` and its caller now pass non-const `TESFaction*` values, and iteration selects the non-const `BSSimpleList::begin()` overload. The list is only read; no faction/reaction data is changed.
+- Bumped project version to 0.2.6.
+
+## 0.2.5 — route fallback and plugin hostile-NPC catalogue
+
+- Added a one-time cached catalogue of active-plugin `TESNPC` forms. The catalogue includes NPC bases whose membership factions explicitly mark the player as an enemy or have an Enemy fight reaction toward Skyrim.esm `PlayerFaction`.
+- Faction catalogue excludes vendor factions, deleted forms, and unique/essential/protected NPC bases. Race/NPC keywords determine the category, and menu/INI category toggles and day/night weighting remain in force.
+- Local hostile actor instances around the ambush remain the preferred pool for habitat/region relevance. The plugin-wide catalogue is only used when no local hostile instances are available; it is intentionally described as a broad fallback rather than a habitat-aware spawn resolver.
+- Added catalog statistics and optional debug samples to the SKSE log, so an empty result can be diagnosed from inspected/accepted NPC counts and category totals.
+- Added `fRoadSnapFallbackDistance` (default 20,000 units). The planner first tries the preferred `fRoadSnapDistance` (default 8,000), then retries with the extended endpoint snap before leaving travel unchanged.
+- Nearest-road diagnostics now report actual nearest node distances even when outside the selected snap radius.
+- Forces one scan of currently attached/resident LAND cells immediately before route planning. It does not load distant/unloaded cells and is not a complete global Tamriel scan.
+- The 0.2.4 linked landing-reference redirect is unchanged; the user's log confirms one successful map redirect with arrival offset 0.0.
+
+## 0.2.4 — landing-reference redirect and active-cell LAND scan
+
+- Map fast travel redirect now resolves the MapMarker's unkeyed Linked Ref and temporarily changes that arrival reference (typically XMarkerHeading). The visible MapMarker reference is only used as the selected travel identity and is no longer mistaken for the player spawn point.
+- The landing-reference transform is applied and restored through CommonLib's engine-backed `SetPosition` and `SetAngle` methods, not direct writes to `OBJ_REFR::data`. The applied coordinates are checked before the redirect is armed.
+- Carriage/marker travel target resolution uses the linked arrival reference when present.
+- Automatic LAND bootstrap now enumerates attached exterior cells using `TES::ForEachCell` and reads `TESObjectCELL::GetRuntimeData().cellLand`. This avoids relying on `TESDataHandler::GetFormArray<TESObjectLAND>()`, which did not produce inspected cells in the user's 0.2.3 runtime log.
+- Added periodic scan counters to diagnose whether active cells, `cellLand`, and `LoadedLandData` are available. Map travel trace now reports both the visible MapMarker and actual landing reference, plus queued destination coordinates at `PositionPlayerEvent::kPre`.
+- Added detailed route failure reasons: origin coverage gap, destination coverage gap, same snapped node, or disconnected components.
+- Bumped generated road cache version to 5.
+- This remains incremental runtime scanning, not a whole-Tamriel offline LAND/ESM scan. Unloaded cells are not scanned until their LAND runtime data becomes resident.
+
+# FastTravelAmbush 0.2.0 — source refactor notes
+
+This archive is a development-source refactor, not a compiled/tested release.
+
+## Major changes
+
+- Moved travel interception from `PlayerCharacter::Update` polling to `PositionPlayerEvent::kPre`.
+- Added marker-handle-first destination resolution for map fast travel and carriage travel. An unresolved marker cell no longer invalidates the destination.
+- Added explicit exclusion for interior and callback-driven position transitions.
+- Rewrites the pending target in-place to an exterior road coordinate and clears the marker/callback fields so the engine cannot later resolve the original marker over the redirect.
+- Added checks at package-update stages to cancel the ambush if another plugin replaces the queued destination.
+- Added arrival verification and a session safety stop if the player does not arrive close enough to the planned road point.
+- Added progressive road-texture learning in loaded exterior areas, preserving manually recorded and hand-authored `.roads` routes.
+- Improved camp-to-route distance projection, difficulty presets, optional follower/camp scaling, optional time correction, and per-actor follower protection restoration.
+- Added build/dependency setup documentation and an explicit runtime test matrix.
+
+## Known incomplete areas
+
+- The in-place queued-target rewrite has not been verified in-game. The one-transition design is implemented without a post-load player teleport, but one-loading-screen behavior still requires runtime testing.
+- There is no complete prebuilt Tamriel road dataset. Texture learning is progressive and only samples the currently loaded landscape under the player; road meshes need external/manual route data.
+- Modded enemy archetypes are not exhaustively enumerated from every plugin. Loaded hostile instances near the ambush point are candidates; configured fallback EditorIDs can supplement the pool.
+- Camp detection checks uncleared locations. It does not yet identify undiscovered locations separately.
+- Follower Essential/Protected flags prevent death in common cases but do not provide total damage immunity.
+- The optional SKSE-MCP SDK header was not present in the supplied archive. Without it, the project keeps the INI configuration path but compiles the menu page as disabled.
+- Visual Studio 2026 and all four game runtimes still require local build and in-game validation. The hardcoded PlayerCharacter update vtable slot and direct target mutation are especially important to test on every runtime.
+
+## 0.2.1 — CommonLibSSE-NG compile fixes
+
+- `Actor::SetPosition` is called with the required `a_updateCharController` argument (`true`) so the spawned actor's character controller is updated after moving it to the selected road position.
+- The `RE::UI` singleton pointer in arrival polling is now mutable (`auto*`) because `UI::IsMenuOpen` is a non-const member in the CommonLibSSE-NG headers used by this project.
+- No travel-state logic, encounter selection, or destination redirection behavior was otherwise changed.
+
+
+## 0.2.2 — automatic loaded-LAND bootstrap and earlier map interception
+
+- Added automatic scanning of resident `TESObjectLAND::LoadedLandData` for exterior cells. Both per-quad base textures and six weighted overlay layers are checked; matching masks are thinned into approximate centerlines and written to `AutoScanned.roads`.
+- Added cache metadata keyed by plugin load order, plugin file sizes, best-effort plugin timestamps, scanner version and road-texture settings. The cache resets its in-memory inspected-cell set when the fingerprint changes and invalidates independently of manual `.roads` files.
+- Auto scan is enabled by default; optional player-position texture sampler and manual recorder are not required. The shipped INI now sets the sampler off.
+- Added map fast-travel confirmation hook. It temporarily moves the selected MapMarker's actual landing reference (unkeyed Linked Ref when present) before chaining the original callback, then restores its transform after arrival/cancel/timeout. Carriage marker redirection remains on `PositionPlayerEvent::kPre`.
+- Fixed a stale texture-name buffer reference in the LAND sample loop, exposed the count of auto-scanned cells in the menu, made road keywords editable even when the optional sampler is disabled, removed a duplicate per-frame state tick, and updated the no-road-data message to no longer instruct users to record roads.
+- Limitation: runtime `LoadedLandData` exists only for terrain currently loaded by the engine. This is incremental scanning, not a global first-launch scan of every unloaded Tamriel cell. A global plugin LAND parser/bundled baseline remains future work.
+- Redirect behavior is source-level and not yet validated in-game. No one-loading-screen success is claimed until tested across runtimes and travel overhauls.
+
+
+## 0.2.3 — CommonLibSSE-NG v22.4.0 callback API compatibility
+
+- Updated the FastTravelConfirmCallback vtable hook from the removed `Run(IMessageBoxCallback::Message)` signature to `operator()(std::uint8_t)`, matching CommonLibSSE-NG v22.4.0.
+- Uses button value `1` for the vanilla travel-confirm action (the former `Message::kUnk1` action).
+- Corrected `MapMenu::GetRuntimeData()` pointer access and retained the selected map marker through its `NiPointer`.
+- Replaced raw-pointer assignment to `NiPointer` with `reset(marker)`.
+- Simplified the marker diagnostic format call to avoid an MSVC 14.51 format-checker failure.
