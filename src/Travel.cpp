@@ -1,5 +1,7 @@
 #include "Travel.h"
 
+#include "MapJourney.h"
+
 #include <RE/F/FastTravelConfirmCallback.h>
 #include <RE/M/MapMenu.h>
 
@@ -272,6 +274,19 @@ namespace Travel
 		}
 
 		// Called once per trip, before the engine starts it.
+		// What the last evaluation would show on the map: the road travelled, and whether it ends in an encounter.
+		MapJourney::Plan g_shown;
+
+		void Show(const fta::Route& a_route, std::size_t a_last, const RE::NiPoint3* a_end)
+		{
+			g_shown.path.clear();
+			for (std::size_t i = 0; i <= a_last && i < a_route.points.size(); ++i) {
+				const auto& p = a_route.points[i].pos;
+				g_shown.path.push_back({ p.x, p.y, p.z });
+			}
+			if (a_end) g_shown.path.push_back(*a_end);
+		}
+
 		void Evaluate(RE::TESObjectREFR* a_marker, const char* a_source)
 		{
 			const auto& settings = Settings::Get();
@@ -329,6 +344,9 @@ namespace Travel
 				Report(std::format("{}: no route could be found; left unchanged.", a_source));
 				return;
 			}
+
+			g_shown.world = world->GetFormID();
+			Show(*route, route->points.size() - 1, nullptr);
 
 			auto* calendar = RE::Calendar::GetSingleton();
 			const float hourNow = calendar ? calendar->GetHour() : 12.0f;
@@ -430,7 +448,12 @@ namespace Travel
 			const auto plan = std::format("{}: ENCOUNTER ({}) at {:.0f}% of a {:.0f}-unit route, point ({:.0f}, {:.0f}, {:.0f}): {}", a_source, odds,
 				100.0f * ambush->along / std::max(1.0f, route->length), route->length, landingPos.x, landingPos.y, landingPos.z, who);
 
+			auto showEncounter = [&] {
+				Show(*route, ambush->index, &landingPos);
+				g_shown.encounter = true;
+			};
 			if (settings.dryRun) {
+				showEncounter();
 				Report("[dry run] " + plan);
 				Hud("[dry run] an encounter was planned.");
 				return;
@@ -469,6 +492,7 @@ namespace Travel
 				return;
 			}
 			SetState(State::Travelling);
+			showEncounter();
 			Report(plan);
 		}
 
@@ -547,16 +571,27 @@ namespace Travel
 		}
 
 		// ------------------------------------------------------------------ engine entry points
-		void OnMapConfirm(RE::FastTravelConfirmCallback* a_callback, std::uint8_t a_button)
+		// Returns the journey to animate on the map, if the option is on and this trip has a route.
+		std::optional<MapJourney::Plan> OnMapConfirm(RE::FastTravelConfirmCallback* a_callback, std::uint8_t a_button)
 		{
 			constexpr std::uint8_t kYes = 1;
-			if (!a_callback || a_button != kYes || !a_callback->mapMenu) return;
+			if (!a_callback || a_button != kYes || !a_callback->mapMenu) return std::nullopt;
 			const auto* runtime = a_callback->mapMenu->GetRuntimeData();
-			if (!runtime) return;
+			if (!runtime) return std::nullopt;
 			const auto marker = runtime->mapMarker.get();
-			if (!marker) return;
+			if (!marker) return std::nullopt;
 			const std::scoped_lock l{ g_lock };
+			g_shown = {};
 			Evaluate(marker.get(), "Map travel");
+
+			const auto& settings = Settings::Get();
+			// Sky Above flies the trip itself; the two animations cannot both run.
+			if (!settings.mapJourney || g_skyAbove || g_shown.path.size() < 2) return std::nullopt;
+			float length = 0.0f;
+			for (std::size_t i = 1; i < g_shown.path.size(); ++i) length += g_shown.path[i].GetDistance(g_shown.path[i - 1]);
+			const float share = std::clamp((length - 20000.0f) / 280000.0f, 0.0f, 1.0f);
+			g_shown.seconds = settings.mapJourneyMinSeconds + (settings.mapJourneyMaxSeconds - settings.mapJourneyMinSeconds) * share;
+			return std::exchange(g_shown, {});
 		}
 
 		void OnScriptTravel(RE::TESObjectREFR* a_destination)
@@ -606,6 +641,11 @@ namespace Travel
 			auto*       ui = RE::UI::GetSingleton();
 			const bool  loading = ui && ui->IsMenuOpen(RE::LoadingMenu::MENU_NAME);
 			const auto* cell = a_player->GetParentCell();
+			// Something else closed the map before the marker arrived: that trip is not happening.
+			if (MapJourney::Active() && ui && !ui->IsMenuOpen(RE::MapMenu::MENU_NAME)) {
+				MapJourney::Discard();
+				Cancel("the map was closed during the travel animation");
+			}
 			if (g_state == State::Idle && !loading && cell && !cell->IsInteriorCell()) {
 				if (auto* world = a_player->GetWorldspace()) {
 					g_lastExteriorWorld = world->GetFormID();
@@ -638,12 +678,15 @@ namespace Travel
 			static void thunk(RE::FastTravelConfirmCallback* a_this, std::uint8_t a_button)
 			{
 				try {
-					OnMapConfirm(a_this, a_button);
+					if (MapJourney::Active()) return;
+					if (auto journey = OnMapConfirm(a_this, a_button);
+						journey && MapJourney::Begin(a_this, a_button, Proceed, std::move(*journey))) return;
 				} catch (const std::exception& e) {
 					logger::error("Map travel hook: {}", e.what());
 				}
 				func(a_this, a_button);
 			}
+			static void Proceed(RE::FastTravelConfirmCallback* a_this, std::uint8_t a_button) { func(a_this, a_button); }
 			static inline REL::Relocation<decltype(thunk)> func;
 		};
 
@@ -735,6 +778,7 @@ namespace Travel
 		{
 			InstallConfirmHook();
 			InstallScriptHook();
+			MapJourney::Install();
 		}
 
 		class PositionSink final : public RE::BSTEventSink<RE::PositionPlayerEvent>
@@ -849,6 +893,7 @@ namespace Travel
 	void Revert(SKSE::SerializationInterface*)
 	{
 		const std::scoped_lock l{ g_lock };
+		MapJourney::Discard();
 		Cancel("another game is being loaded");
 		Encounter::Revert();
 		Pool::Reset();

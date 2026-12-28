@@ -1,3 +1,14 @@
+## 0.5.0 — animated map journey, no passive wildlife
+
+### Added
+
+- Optional **animated journey** (off by default, `bMapJourney`): after you confirm map travel, the map stays open, a marker walks the planned road with the camera following, and only then the game loads. An encounter ends the walk with a red cross. Esc, Tab, E, Enter, Space, a mouse click, A or B skips. Unavailable with Sky Above; carriages are unchanged. Not yet tested in game.
+
+### Changed
+
+- Fish, mudcrabs, horkers, mammoths, foxes, deer, livestock and other passive wildlife are never spawned, including modded ones. Creatures are judged by the words in their race and creature names (`sPassiveCreatures`), by being unable to leave the water, and by cowardly AI. Leveled lists that mix them with predators are opened up so only the predators can be picked.
+- Giants no longer appear unless `bAllowGiants` is on.
+
 ## 0.4.0 — renamed to Roadside Encounters
 
 - The mod is now Roadside Encounters: `RoadsideEncounters.dll`, `RoadsideEncounters.ini`, the data folder `SKSE/Plugins/RoadsideEncounters/`, `RoadsideEncounters.log`, and the SKSE co-save ID `RSEN`.

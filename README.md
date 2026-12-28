@@ -1,4 +1,4 @@
-# Roadside Encounters 0.4.0
+# Roadside Encounters 0.5.0
 
 An SKSE plugin for Skyrim SE/AE: fast travel (map click or carriage) can be interrupted by enemies on the road.
 
@@ -10,6 +10,8 @@ An SKSE plugin for Skyrim SE/AE: fast travel (map click or carriage) can be inte
 4. After you arrive, the landing point is put back, enemies appear ahead of and behind you, and you and your followers are immune for a few seconds.
 
 Otherwise, fast travel behaves as usual.
+
+**Animated journey (optional, off by default).** After you confirm map travel, the map stays open and a marker walks the road to the destination or the encounter point, with the camera following, in 5 to 15 seconds. Then the game loads once, as usual. Press Esc, Tab, E, Enter, Space, click, A or B to skip. It applies to map travel only and is not available with Sky Above. **Not yet tested in game.**
 
 **Starting inside a walled city**, the route begins at that city's fast travel point (or its gate).
 
@@ -53,7 +55,8 @@ Use a backup save.
 6. **Walled city.** From inside Whiterun or Solitude, fast travel somewhere far.
 7. **Sky Above** (if you use it). Test by map and by carriage: the camera should fly to the encounter point without a loading screen, and followers should arrive there too.
 8. **Optional features**, one at a time: travel time, followers, bandit camps.
-9. **Turn off *Force an encounter*.**
+9. **Animated journey.** Turn it on (without Sky Above) and travel both short and far. Check that the camera follows the marker, the marker sits on the roads, skipping works, and the game loads afterwards. If something is off, turn on *Detailed log*, repeat and send the log.
+10. **Turn off *Force an encounter*.**
 
 If something goes wrong, turn on *Trace travel events* and *Detailed log*, repeat, then send `Documents/My Games/Skyrim Special Edition/SKSE/RoadsideEncounters.log` (and `SeamlessFastTravel.log` with Sky Above) together with your game version.
 
@@ -69,12 +72,16 @@ If something goes wrong, turn on *Trace travel events* and *Detailed log*, repea
 | Followers raise the chance | off |
 | Uncleared bandit camps | off |
 | Dragons | off |
+| Giants | off |
+| Passive wildlife (fish, mudcrabs, horkers, mammoths, foxes, deer, livestock...) | never spawned |
+| Animated journey on the map | off; 5 to 15 seconds |
 
 ## Details
 
 - **Road** = ground textured with road/path/cobble/trail, or a navmesh triangle flagged *Preferred*. Arrival and spawn points must be on dry navmesh, so they are not inside rocks or water.
 - **Database** is read directly from all active plugins without loading cells, then stored in `RoadData.bin`. It is rebuilt automatically when the load order changes.
 - **Enemies** are taken from the hostile actors that plugins (vanilla and mods) place around the encounter point.
+- **Passive wildlife** is filtered by the words in race and creature names (`sPassiveCreatures`, editable), by races that cannot leave the water, and by cowardly AI. A modded creature with an unusual name and aggressive AI can slip through: add a word from its name to the list. Entries in `sFallbackPool` are not filtered.
 - **Carriages** are intercepted through the Papyrus function `Game.FastTravel`, with `PositionPlayerEvent` as a fallback.
 
 ## Limitations

@@ -1,6 +1,7 @@
 #include "Planner.h"
 
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 
 namespace fta
@@ -33,6 +34,29 @@ namespace fta
 			}
 			return a_list.back();
 		}
+	}
+
+	bool NameHasWord(std::string_view a_name, const std::vector<std::string>& a_words)
+	{
+		std::vector<std::string> parts(1);
+		bool                     lowerBefore = false;
+		for (const char c : a_name) {
+			const auto u = static_cast<unsigned char>(c);
+			if (!std::isalpha(u) || (std::isupper(u) && lowerBefore)) {
+				if (!parts.back().empty()) parts.emplace_back();
+			}
+			if (std::isalpha(u)) parts.back() += static_cast<char>(std::tolower(u));
+			lowerBefore = std::islower(u) != 0;
+		}
+		for (std::string word : a_words) {
+			for (char& c : word) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+			if (word.empty()) continue;
+			const bool ending = word == "fish" || word == "crab";
+			for (const auto& part : parts) {
+				if (part == word || (ending && part.ends_with(word))) return true;
+			}
+		}
+		return false;
 	}
 
 	bool IsNightHour(float a_hour, float a_nightStart, float a_nightEnd)

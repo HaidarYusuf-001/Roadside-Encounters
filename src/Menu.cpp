@@ -219,6 +219,17 @@ namespace Menu
 			Slider("Immunity (seconds)", &d.invulnerableSeconds, 0.0f, 15.0f, "%.0f", "");
 
 			ImGuiMCP::SeparatorText("Optional features");
+			const bool skyAbove = Travel::GetStatus().skyAbove;
+			ImGuiMCP::BeginDisabled(skyAbove);
+			Check("Animated journey on the map", &d.mapJourney,
+				"A marker walks the road on the world map before the loading screen. Press Tab, Esc, E, click, A or B to skip. Map travel only.");
+			ImGuiMCP::BeginDisabled(!d.mapJourney);
+			Slider("Animation, short trips (seconds)", &d.mapJourneyMinSeconds, 2.0f, 30.0f, "%.0f", "");
+			Slider("Animation, long trips (seconds)", &d.mapJourneyMaxSeconds, 2.0f, 60.0f, "%.0f", "");
+			if (d.mapJourneyMaxSeconds < d.mapJourneyMinSeconds) d.mapJourneyMaxSeconds = d.mapJourneyMinSeconds;
+			ImGuiMCP::EndDisabled();
+			ImGuiMCP::EndDisabled();
+			if (skyAbove) ImGuiMCP::TextDisabled("Not available with Sky Above, which shows its own flight.");
 			Check("Travel takes time (by road distance)", &d.simulateTime, "Off: the game's own travel time is left alone.");
 			ImGuiMCP::BeginDisabled(!d.simulateTime);
 			Slider("Distance covered per hour", &d.unitsPerGameHour, 10000.0f, 150000.0f, "%.0f", "Smaller values make trips take longer.");
@@ -244,6 +255,8 @@ namespace Menu
 			Check("Daedra", &d.allowDaedra, "");
 			Check("Dragons", &d.allowDragons, "Off by default.");
 			Check("Other creatures", &d.allowOther, "");
+			Check("Giants", &d.allowGiants, "Off: they leave travellers alone unless approached.");
+			ImGuiMCP::TextDisabled("Fish, mudcrabs, horkers, mammoths, foxes and other passive wildlife never appear (sPassiveCreatures in the INI).");
 			Slider("Habitat radius", &d.scanRadius, 4000.0f, 40000.0f, "%.0f", "How far around the encounter point counts as local.");
 
 			ImGuiMCP::SeparatorText("Road detection (rebuild to apply)");

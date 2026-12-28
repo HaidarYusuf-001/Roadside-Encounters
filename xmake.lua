@@ -1,7 +1,7 @@
 -- RoadsideEncounters: SKSE plugin build (requires xmake >= 3.0.0)
 set_xmakever("3.0.0")
 set_project("RoadsideEncounters")
-set_version("0.4.0")
+set_version("0.5.0")
 set_license("GPL-3.0-or-later")
 set_arch("x64")
 set_languages("c++23")
@@ -37,7 +37,7 @@ target("RoadsideEncounters", function()
     -- CommonLibSSE-NG generates the SKSE plugin declaration and runtime compatibility metadata.
     add_rules("commonlibsse-ng.plugin", {
         name = "RoadsideEncounters",
-        author = "TheTyphon001",
+        author = "RoadsideEncounters contributors",
         contact = "",
         description = "Road-based encounters during fast travel, planned before the engine transition."
     })

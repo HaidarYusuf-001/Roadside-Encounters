@@ -490,6 +490,16 @@ int main()
 		}
 	}
 
+	{
+		const std::vector<std::string> passive{ "fish", "crab", "horker", "fox", "elk", "cow", "hare" };
+		for (const char* name : { "SlaughterfishRace", "MudcrabRace", "Giant Mud Crab", "HorkerRace", "Snow Fox", "ElkRace", "DLC1DeerElkRace", "CowRace" }) {
+			CHECK(fta::NameHasWord(name, passive));
+		}
+		for (const char* name : { "WolfRace", "Sabre Cat", "Cowardly Bandit", "WelkinRace", "FrostbiteSpiderRace", "Sharefang", "" }) {
+			CHECK(!fta::NameHasWord(name, passive));
+		}
+	}
+
 	std::printf("%s (%d failures)\n", g_failures ? "FAILED" : "all core tests passed", g_failures);
 	return g_failures ? 1 : 0;
 }

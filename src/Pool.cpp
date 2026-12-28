@@ -16,6 +16,8 @@ namespace Pool
 		struct Traits
 		{
 			bool                       hostile{ false };  // would attack the player on sight and may be spawned
+			bool                       passive{ false };  // wildlife that must never ambush
+			bool                       mixed{ false };    // a leveled list that could also resolve to passive wildlife
 			Category                   cat{ Category::Other };
 			std::uint16_t              level{ 0 };  // 0 = scales with the player
 			std::vector<std::uint32_t> factions;
@@ -94,14 +96,37 @@ namespace Pool
 			return false;
 		}
 
+		// Fish, mudcrabs, mammoths, foxes and the like: by name, by being unable to leave the water, or by running
+		// away from a fight. People, undead, daedra and dragons are never judged this way.
+		bool IsPassive(const RE::TESNPC* a_npc, const RE::TESRace* a_race, Category a_cat, bool a_ownAI)
+		{
+			if (a_cat != Category::Animal && a_cat != Category::Other) return false;
+			const auto& settings = Settings::Get();
+			if (!settings.allowGiants && Has(a_npc, a_race, "ActorTypeGiant")) return true;
+			if (a_ownAI && a_npc->GetConfidenceLevel() == RE::ACTOR_CONFIDENCE::kCowardly) return true;
+			if (a_race) {
+				using RaceFlag = RE::RACE_DATA::Flag;
+				const auto& flags = a_race->data.flags;
+				if (flags.any(RaceFlag::kSwims) && !flags.any(RaceFlag::kWalks) && !flags.any(RaceFlag::kFlies)) return true;
+				const char* id = a_race->GetFormEditorID();
+				const char* name = a_race->GetName();
+				if (id && fta::NameHasWord(id, settings.passiveCreatures)) return true;
+				if (name && fta::NameHasWord(name, settings.passiveCreatures)) return true;
+			}
+			const char* name = a_npc->GetName();
+			return name && fta::NameHasWord(name, settings.passiveCreatures);
+		}
+
 		const Traits& Analyze(RE::TESForm* a_form, int a_depth);
 
 		Traits AnalyzeList(RE::TESLevCharacter* a_list, int a_depth)
 		{
 			Traits out;
-			const std::size_t count = std::min<std::size_t>(a_list->numEntries, 24);
+			const std::size_t count = std::min<std::size_t>(a_list->numEntries, 128);
 			for (std::size_t i = 0; i < count && i < a_list->entries.size(); ++i) {
 				const auto& child = Analyze(a_list->entries[static_cast<std::uint32_t>(i)].form, a_depth + 1);
+				out.mixed = out.mixed || child.passive || child.mixed;
+				out.passive = out.passive || child.passive;
 				if (!child.hostile) continue;
 				if (!out.hostile) {
 					out.cat = child.cat;
@@ -112,6 +137,7 @@ namespace Pool
 					if (std::find(out.factions.begin(), out.factions.end(), f) == out.factions.end()) out.factions.push_back(f);
 				}
 			}
+			if (out.hostile) out.passive = false;  // only "passive" when nothing in it would attack
 			return out;
 		}
 
@@ -143,10 +169,14 @@ namespace Pool
 
 			if (fromList && use.any(Use::kTraits) && inherited.hostile) {
 				out.cat = inherited.cat;
+				out.passive = inherited.passive;
+				out.mixed = inherited.mixed;
 			} else {
 				auto* race = a_npc->GetRace();
 				if (race && race->IsChildRace()) out.hostile = false;
 				out.cat = Classify(a_npc);
+				out.passive = IsPassive(a_npc, race, out.cat, !(fromList && use.any(Use::kAIData)));
+				if (out.passive) out.hostile = false;
 			}
 
 			if (fromList && use.any(Use::kFactions)) {
@@ -196,18 +226,42 @@ namespace Pool
 			float         weight{ 0.0f };
 		};
 
+		// The forms that may be spawned for a placed actor. A list that could turn into passive wildlife is opened
+		// up, so that only its aggressive members can be chosen.
+		void Spawnable(RE::TESForm* a_form, int a_depth, std::vector<RE::TESForm*>& a_out)
+		{
+			const auto& traits = Analyze(a_form, 0);
+			if (!traits.hostile) return;
+			if (!traits.mixed) {
+				a_out.push_back(a_form);
+				return;
+			}
+			auto* list = a_form->As<RE::TESLevCharacter>();
+			if (auto* npc = a_form->As<RE::TESNPC>()) list = npc->baseTemplateForm ? npc->baseTemplateForm->As<RE::TESLevCharacter>() : nullptr;
+			if (!list || a_depth > 6) return;
+			const std::size_t count = std::min<std::size_t>(list->numEntries, 128);
+			for (std::size_t i = 0; i < count && i < list->entries.size(); ++i) {
+				if (auto* child = list->entries[static_cast<std::uint32_t>(i)].form) Spawnable(child, a_depth + 1, a_out);
+			}
+		}
+
 		std::unordered_map<RE::FormID, Candidate> Collect(const fta::Database& a_db, const fta::World& a_world, const Request& a_request, float a_radius)
 		{
 			std::unordered_map<RE::FormID, Candidate> out;
 			for (const auto& actor : fta::ActorsNear(a_world, a_request.center, a_radius)) {
-				auto* form = Roads::Resolve(a_db, actor.base);
-				if (!form) continue;
-				const auto& traits = Analyze(form, 0);
-				if (!traits.hostile || !Allowed(traits.cat)) continue;
-				auto&       c = out[form->GetFormID()];
+				auto* placed = Roads::Resolve(a_db, actor.base);
+				if (!placed) continue;
+				std::vector<RE::TESForm*> forms;
+				Spawnable(placed, 0, forms);
 				const float distance = std::hypot(actor.x - a_request.center.x, actor.y - a_request.center.y);
-				c.traits = std::addressof(Analyze(form, 0));
-				c.weight += (1.5f - std::clamp(distance / a_radius, 0.0f, 1.0f)) * TimeWeight(traits.cat, a_request.night);
+				for (auto* form : forms) {
+					const auto& traits = Analyze(form, 0);
+					if (!Allowed(traits.cat)) continue;
+					auto& c = out[form->GetFormID()];
+					c.traits = std::addressof(traits);
+					c.weight += (1.5f - std::clamp(distance / a_radius, 0.0f, 1.0f)) * TimeWeight(traits.cat, a_request.night) /
+					            static_cast<float>(forms.size());
+				}
 			}
 			return out;
 		}

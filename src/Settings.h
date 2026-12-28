@@ -47,6 +47,9 @@ struct Settings
 	float unitsPerGameHour{ 45000.0f };  // road distance covered in one in-game hour
 	bool  invulnerable{ true };
 	float invulnerableSeconds{ 5.0f };
+	bool  mapJourney{ false };  // walk a marker along the road on the map before the loading screen
+	float mapJourneyMinSeconds{ 5.0f };
+	float mapJourneyMaxSeconds{ 15.0f };
 
 	// -------------------------------------------------------------------- [Pool]
 	bool  allowHumans{ true };
@@ -55,6 +58,11 @@ struct Settings
 	bool  allowDaedra{ true };
 	bool  allowDragons{ false };
 	bool  allowOther{ true };
+	bool  allowGiants{ false };  // they leave travellers alone unless approached
+	// Creatures that never ambush, matched as words in the race or creature name (modded ones too).
+	std::vector<std::string> passiveCreatures{ "fish", "crab", "horker", "mammoth", "fox", "deer", "elk", "goat", "hare", "rabbit", "stag",
+		"chicken", "cow", "horse", "sheep", "pig", "netch", "strider", "bird", "hawk", "butterfly", "moth", "dragonfly", "torchbug",
+		"firefly", "frog", "turtle", "salmon", "whale", "seal", "walrus" };
 	float scanRadius{ 12000.0f };  // how far from the ambush point the local inhabitants are read
 	std::vector<std::string> fallbackPool;
 

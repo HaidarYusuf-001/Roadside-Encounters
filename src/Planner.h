@@ -6,6 +6,8 @@
 #include <cstdint>
 #include <optional>
 #include <random>
+#include <string>
+#include <string_view>
 #include <vector>
 
 #include "RoadRouter.h"
@@ -26,6 +28,10 @@ namespace fta
 		float campBonus{ 0.0f };      // percentage points (0 = no camp / feature off)
 	};
 	[[nodiscard]] float ComputeChance(const ChanceInput& a_in);  // 0..100
+
+	// Whether a race or creature name contains one of the words. Names are split at spaces, symbols, digits
+	// and capital letters ("MudcrabRace" is "mudcrab", "race"); "fish" and "crab" also match as word endings.
+	[[nodiscard]] bool NameHasWord(std::string_view a_name, const std::vector<std::string>& a_words);
 
 	// A circle in which no ambush may happen (cities, towns, villages).
 	struct Zone

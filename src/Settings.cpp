@@ -236,6 +236,9 @@ bool Settings::LoadFromIni()
 	real("Features", "fUnitsPerGameHour", s.unitsPerGameHour, 5000.0f, 500000.0f);
 	flag("Features", "bInvulnerable", s.invulnerable);
 	real("Features", "fInvulnerableSeconds", s.invulnerableSeconds, 0.0f, 60.0f);
+	flag("Features", "bMapJourney", s.mapJourney);
+	real("Features", "fMapJourneyMinSeconds", s.mapJourneyMinSeconds, 2.0f, 60.0f);
+	real("Features", "fMapJourneyMaxSeconds", s.mapJourneyMaxSeconds, s.mapJourneyMinSeconds, 60.0f);
 
 	flag("Pool", "bAllowHumans", s.allowHumans);
 	flag("Pool", "bAllowAnimals", s.allowAnimals);
@@ -243,6 +246,8 @@ bool Settings::LoadFromIni()
 	flag("Pool", "bAllowDaedra", s.allowDaedra);
 	flag("Pool", "bAllowDragons", s.allowDragons);
 	flag("Pool", "bAllowOther", s.allowOther);
+	flag("Pool", "bAllowGiants", s.allowGiants);
+	s.passiveCreatures = ini.List("Pool", "sPassiveCreatures", s.passiveCreatures);
 	real("Pool", "fScanRadius", s.scanRadius, 4000.0f, 60000.0f);
 	s.fallbackPool = ini.List("Pool", "sFallbackPool", s.fallbackPool);
 
@@ -316,6 +321,9 @@ void Settings::Save() const
 	Line(o, "fUnitsPerGameHour", Num(unitsPerGameHour), "smaller = trips take longer");
 	Line(o, "bInvulnerable", B(invulnerable), "player and followers are immune right after an encounter arrival");
 	Line(o, "fInvulnerableSeconds", Num(invulnerableSeconds));
+	Line(o, "bMapJourney", B(mapJourney), "animate the trip on the world map before loading (not with Sky Above)");
+	Line(o, "fMapJourneyMinSeconds", Num(mapJourneyMinSeconds), "short trips");
+	Line(o, "fMapJourneyMaxSeconds", Num(mapJourneyMaxSeconds), "the longest trips");
 
 	o += "\n[Pool]\n";
 	o += "; Enemies are the hostile actors that the active plugins place around the encounter point.\n";
@@ -324,7 +332,9 @@ void Settings::Save() const
 	Line(o, "bAllowUndead", B(allowUndead));
 	Line(o, "bAllowDaedra", B(allowDaedra));
 	Line(o, "bAllowDragons", B(allowDragons));
-	Line(o, "bAllowOther", B(allowOther), "trolls, giants, spriggans, modded creature types");
+	Line(o, "bAllowOther", B(allowOther), "trolls, spriggans, modded creature types");
+	Line(o, "bAllowGiants", B(allowGiants), "giants leave travellers alone unless approached");
+	Line(o, "sPassiveCreatures", Join(passiveCreatures), "never spawned: words in the race or creature name");
 	Line(o, "fScanRadius", Num(scanRadius), "widened automatically when nothing lives that close");
 	Line(o, "sFallbackPool", Join(fallbackPool), "Plugin.esp|0x123456 entries (NPC or leveled NPC) used when nothing else is found");
 
