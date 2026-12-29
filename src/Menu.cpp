@@ -222,14 +222,14 @@ namespace Menu
 			const bool skyAbove = Travel::GetStatus().skyAbove;
 			ImGuiMCP::BeginDisabled(skyAbove);
 			Check("Animated journey on the map", &d.mapJourney,
-				"A marker walks the road on the world map, with the way ahead drawn. Press Tab, Esc, E, click, A or B to skip. Map travel only.");
+				"A traveller walks the road on the world map while the destination loads behind it, so there is no loading screen (there still is one when mounted or going into or out of a walled city). Press Tab, Esc, E, click, A or B to skip.");
 			ImGuiMCP::BeginDisabled(!d.mapJourney);
 			Slider("Animation, short trips (seconds)", &d.mapJourneyMinSeconds, 2.0f, 30.0f, "%.0f", "");
 			Slider("Animation, long trips (seconds)", &d.mapJourneyMaxSeconds, 2.0f, 60.0f, "%.0f", "");
 			if (d.mapJourneyMaxSeconds < d.mapJourneyMinSeconds) d.mapJourneyMaxSeconds = d.mapJourneyMinSeconds;
 			Slider("Zoom (distance across the screen)", &d.mapJourneyViewWidth, 5000.0f, 150000.0f, "%.0f", "Smaller values zoom in closer.");
-			Check("No loading screen (experimental)", &d.mapJourneySeamless,
-				"The destination loads behind the map. Not used when mounted or going into or out of a walled city.");
+			if (ImGuiMCP::Combo("Road ahead", &d.mapJourneyPathStyle, "Line\0Dashes\0Dots\0Rings\0Gold coins\0")) g_dirty = true;
+			if (ImGuiMCP::Combo("Traveller", &d.mapJourneyIcon, "Arrow\0Goblin\0Wolf head\0Fox\0")) g_dirty = true;
 			ImGuiMCP::EndDisabled();
 			ImGuiMCP::EndDisabled();
 			if (skyAbove) ImGuiMCP::TextDisabled("Not available with Sky Above, which shows its own flight.");

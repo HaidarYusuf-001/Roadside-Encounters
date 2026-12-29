@@ -22,13 +22,22 @@ namespace MapJourney
 		void (*arrived)(bool a_loaded){ nullptr };  // runs while the screen is black
 	};
 
-	// Carries out the held-back confirmation.
-	using Proceed = void (*)(RE::FastTravelConfirmCallback*, std::uint8_t);
+	// Carries out the held-back travel the ordinary way (only for journeys that are not seamless).
+	using Proceed = std::function<void()>;
 
 	void Install();
 
-	// Takes over the confirmation. False if the animation cannot run; the caller then travels as usual.
-	bool Begin(RE::FastTravelConfirmCallback* a_callback, std::uint8_t a_button, Proceed a_proceed, Plan a_plan);
+	// Walks on the map that is open. False if the animation cannot run; the caller then travels as usual.
+	bool Begin(RE::MapMenu* a_map, Plan a_plan, Proceed a_proceed);
+
+	// Opens the map first (carriages). If it cannot be used, a_proceed runs.
+	void Open(Plan a_plan, Proceed a_proceed);
+
+	// Every frame of the game: gives up on a map that never opened.
+	void Poll();
+
+	// The map is up for a journey (as opposed to still being opened).
+	[[nodiscard]] bool Walking();
 
 	// True from Begin until the held-back confirmation has run.
 	[[nodiscard]] bool Active();

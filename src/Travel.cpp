@@ -1,5 +1,6 @@
 #include "Travel.h"
 
+#include "Convoy.h"
 #include "MapJourney.h"
 #include "Seamless.h"
 
@@ -50,7 +51,11 @@ namespace Travel
 			float                            travelHours{ -1.0f };  // < 0: leave the clock to the game
 			float                            roadHours{ 0.0f };     // used when we do the travel ourselves
 			bool                             seamless{ false };
+			Convoy::Crew                     crew;           // carriage travel: what to leave at the ambush
+			RE::NiPoint3                     cartPos{};      // on the road, a little short of the ambush
+			float                            cartHeading{ 0.0f };
 		};
+		RE::FormID g_passThrough{ 0 };  // our own repeat of a held Game.FastTravel
 
 		std::recursive_mutex g_lock;  // the script native may run off the main thread
 		State                g_state{ State::Idle };
@@ -492,6 +497,12 @@ namespace Travel
 				if (other != a_marker) other->SetAngle({ 0.0f, 0.0f, ambush->heading });
 			}
 			const bool applied = Dist2D(landing->GetPosition(), landingPos) <= 8.0f;
+			// Where a carriage would pull up: back along the road, out of the fight.
+			constexpr float kCartBack = 1800.0f;
+			std::size_t     back = ambush->index;
+			while (back > 0 && ambush->along - route->points[back].along < kCartBack) --back;
+			trip.cartPos = { route->points[back].pos.x, route->points[back].pos.y, route->points[back].pos.z };
+			trip.cartHeading = std::atan2(landingPos.x - trip.cartPos.x, landingPos.y - trip.cartPos.y);
 			g_trip = std::move(trip);
 			if (!applied) {
 				Cancel("the destination could not be moved");
@@ -588,6 +599,7 @@ namespace Travel
 				Encounter::BeginImmunity(a_player);
 				const int spawned = Encounter::Spawn(a_player, g_trip.encounter);
 				Report(std::format("Encounter: {} of {} enemies appeared.", spawned, g_trip.encounter.enemies.size()));
+				Convoy::Place(g_trip.crew, g_trip.cartPos, g_trip.cartHeading, Encounter::Spawned());
 				if (spawned > 0) Hud(g_trip.place.empty() ? std::string("Encounter on the road!") : std::format("Encounter near {}!", g_trip.place));
 			}
 			g_trip = Trip{};
@@ -609,7 +621,29 @@ namespace Travel
 		}
 
 		// ------------------------------------------------------------------ engine entry points
-		// Returns the journey to animate on the map, if the option is on and this trip has a route.
+		// The journey to animate on the map, if the option is on and the last evaluation found a road.
+		std::optional<MapJourney::Plan> BuildJourney(RE::FormID a_marker)
+		{
+			const auto& settings = Settings::Get();
+			// Sky Above flies the trip itself; the two animations cannot both run.
+			if (!settings.mapJourney || g_skyAbove || g_shown.path.size() < 2) return std::nullopt;
+			float length = 0.0f;
+			for (std::size_t i = 1; i <= g_shown.stop && i < g_shown.path.size(); ++i) length += g_shown.path[i].GetDistance(g_shown.path[i - 1]);
+			const float share = std::clamp((length - 20000.0f) / 280000.0f, 0.0f, 1.0f);
+			g_shown.seconds = settings.mapJourneyMinSeconds + (settings.mapJourneyMaxSeconds - settings.mapJourneyMinSeconds) * share;
+			g_shown.viewWidth = settings.mapJourneyViewWidth;
+			const bool  armed = g_state == State::Travelling && g_trip.marker == a_marker;
+			const char* refusal = armed ? Seamless::Refusal(g_trip.landing.get()) : nullptr;
+			if (refusal) logger::info("This trip uses the loading screen: {}.", refusal);
+			if (armed && !refusal) {
+				g_trip.roadHours = length / std::max(1.0f, settings.unitsPerGameHour);
+				g_shown.seamless = true;
+				g_shown.landing = g_trip.landing->CreateRefHandle();
+				g_shown.arrived = SeamlessArrived;
+			}
+			return std::exchange(g_shown, {});
+		}
+
 		std::optional<MapJourney::Plan> OnMapConfirm(RE::FastTravelConfirmCallback* a_callback, std::uint8_t a_button)
 		{
 			constexpr std::uint8_t kYes = 1;
@@ -621,40 +655,56 @@ namespace Travel
 			const std::scoped_lock l{ g_lock };
 			g_shown = {};
 			Evaluate(marker.get(), "Map travel");
-
-			const auto& settings = Settings::Get();
-			// Sky Above flies the trip itself; the two animations cannot both run.
-			if (!settings.mapJourney || g_skyAbove || g_shown.path.size() < 2) return std::nullopt;
-			float length = 0.0f;
-			for (std::size_t i = 1; i <= g_shown.stop && i < g_shown.path.size(); ++i) length += g_shown.path[i].GetDistance(g_shown.path[i - 1]);
-			const float share = std::clamp((length - 20000.0f) / 280000.0f, 0.0f, 1.0f);
-			g_shown.seconds = settings.mapJourneyMinSeconds + (settings.mapJourneyMaxSeconds - settings.mapJourneyMinSeconds) * share;
-			g_shown.viewWidth = settings.mapJourneyViewWidth;
-			const bool  wanted = settings.mapJourneySeamless && g_state == State::Travelling && g_trip.marker == marker->GetFormID();
-			const char* refusal = wanted ? Seamless::Refusal(g_trip.landing.get()) : nullptr;
-			if (refusal) logger::info("This trip uses the loading screen: {}.", refusal);
-			if (wanted && !refusal) {
-				float travelled = 0.0f;
-				for (std::size_t i = 1; i <= g_shown.stop && i < g_shown.path.size(); ++i) travelled += g_shown.path[i].GetDistance(g_shown.path[i - 1]);
-				g_trip.roadHours = travelled / std::max(1.0f, settings.unitsPerGameHour);
-				g_shown.seamless = true;
-				g_shown.landing = g_trip.landing->CreateRefHandle();
-				g_shown.arrived = SeamlessArrived;
-			}
-			return std::exchange(g_shown, {});
+			return BuildJourney(marker->GetFormID());
 		}
 
-		void OnScriptTravel(RE::TESObjectREFR* a_destination)
+		// A held carriage trip that cannot go without a loading screen: let the game travel after all.
+		void TravelByGame(RE::FormID a_destination)
+		{
+			if (auto* queue = RE::UIMessageQueue::GetSingleton()) queue->AddMessage(RE::MapMenu::MENU_NAME, RE::UI_MESSAGE_TYPE::kHide, nullptr);
+			SKSE::GetTaskInterface()->AddTask([a_destination] {
+				auto* ref = RE::TESForm::LookupByID<RE::TESObjectREFR>(a_destination);
+				auto* vm = RE::BSScript::Internal::VirtualMachine::GetSingleton();
+				if (!ref || !vm) return;
+				{
+					const std::scoped_lock l{ g_lock };
+					g_passThrough = a_destination;
+				}
+				RE::BSTSmartPointer<RE::BSScript::IStackCallbackFunctor> result;
+				vm->DispatchStaticCall("Game", "FastTravel", RE::MakeFunctionArguments(static_cast<RE::TESObjectREFR*>(ref)), result);
+			});
+		}
+
+		// True if the script's call is to be swallowed: the map journey does the travelling.
+		bool OnScriptTravel(RE::TESObjectREFR* a_destination)
 		{
 			const std::scoped_lock l{ g_lock };
 			if (Settings::Get().trace) logger::info("Game.FastTravel({:08X})", a_destination ? a_destination->GetFormID() : 0);
-			if (!a_destination) return;
+			if (!a_destination) return false;
+			if (g_passThrough == a_destination->GetFormID()) {
+				g_passThrough = 0;
+				return false;
+			}
 			if (!Settings::Get().interceptScripted) {
 				// Switched off: the position-event fallback must leave this trip alone too.
 				MarkDecided(a_destination, LandingReference(a_destination));
-				return;
+				return false;
 			}
+			g_shown = {};
 			Evaluate(a_destination, "Carriage / script travel");
+
+			const auto marker = a_destination->GetFormID();
+			auto*      player = RE::PlayerCharacter::GetSingleton();
+			const auto* cell = player ? player->GetParentCell() : nullptr;
+			if (g_state != State::Travelling || g_trip.marker != marker || !cell || cell->IsInteriorCell()) return false;
+			// Seen now, while the player still stands at the carriage.
+			if (!g_trip.encounter.enemies.empty()) g_trip.crew = Convoy::Capture(player);
+			auto journey = BuildJourney(marker);
+			if (!journey) return false;
+			SKSE::GetTaskInterface()->AddTask([plan = std::move(*journey), marker] {
+				MapJourney::Open(plan, [marker] { TravelByGame(marker); });
+			});
+			return true;
 		}
 
 		void OnPositionEvent(RE::PositionPlayerEvent::EVENT_TYPE a_type)
@@ -687,12 +737,14 @@ namespace Travel
 			if (!a_player || !a_player->Is3DLoaded()) return;
 			const std::scoped_lock l{ g_lock };
 			Encounter::Tick(a_player);
+			Convoy::Tick(a_player);
+			MapJourney::Poll();
 
 			auto*       ui = RE::UI::GetSingleton();
 			const bool  loading = ui && ui->IsMenuOpen(RE::LoadingMenu::MENU_NAME);
 			const auto* cell = a_player->GetParentCell();
 			// Something else closed the map before the marker arrived: that trip is not happening.
-			if (MapJourney::Active() && ui && !ui->IsMenuOpen(RE::MapMenu::MENU_NAME) && !MapJourney::Interrupted()) {
+			if (MapJourney::Walking() && ui && !ui->IsMenuOpen(RE::MapMenu::MENU_NAME) && !MapJourney::Interrupted()) {
 				MapJourney::Discard();
 				Cancel("the map was closed during the travel animation");
 			}
@@ -731,14 +783,29 @@ namespace Travel
 			{
 				try {
 					if (MapJourney::Active()) return;
-					if (auto journey = OnMapConfirm(a_this, a_button);
-						journey && MapJourney::Begin(a_this, a_button, Proceed, std::move(*journey))) return;
+					if (auto journey = OnMapConfirm(a_this, a_button); journey && MapJourney::Begin(a_this->mapMenu, std::move(*journey), Later(a_this, a_button))) return;
 				} catch (const std::exception& e) {
 					logger::error("Map travel hook: {}", e.what());
 				}
 				func(a_this, a_button);
 			}
-			static void Proceed(RE::FastTravelConfirmCallback* a_this, std::uint8_t a_button) { func(a_this, a_button); }
+			// The held-back confirmation, with the selection it was made for (the camera moved under the cursor).
+			static MapJourney::Proceed Later(RE::FastTravelConfirmCallback* a_this, std::uint8_t a_button)
+			{
+				auto*      map = a_this->mapMenu;
+				auto*      runtime = map->GetRuntimeData();
+				auto*      data = map->GetRuntimeData2();
+				const auto marker = runtime ? runtime->mapMarker : RE::ObjectRefHandle{};
+				const auto selected = data ? data->selectedMarker : -1;
+				return [callback = RE::BSTSmartPointer<RE::FastTravelConfirmCallback>(a_this), a_button, marker, selected] {
+					auto* ui = RE::UI::GetSingleton();
+					auto  open = ui ? ui->GetMenu<RE::MapMenu>() : nullptr;
+					if (!open || open.get() != callback->mapMenu) return;  // the trip stays armed until it times out
+					if (auto* r = open->GetRuntimeData()) r->mapMarker = marker;
+					if (auto* r = open->GetRuntimeData2()) r->selectedMarker = selected;
+					func(callback.get(), a_button);
+				};
+			}
 			static inline REL::Relocation<decltype(thunk)> func;
 		};
 
@@ -749,7 +816,9 @@ namespace Travel
 		{
 		public:
 			explicit TravelWrapper(RE::BSTSmartPointer<RE::BSScript::IFunction> a_next) :
-				next(std::move(a_next)) {}
+				next(std::move(a_next)),
+				// A native that does nothing, used to end the script's call when the map journey takes over.
+				nothing(new RE::NativeFunction<void(RE::StaticFunctionTag*, RE::TESObjectREFR*)>("FastTravel", "Game", Nothing)) {}
 
 			const RE::BSFixedString& GetName() const override { return next->GetName(); }
 			const RE::BSFixedString& GetObjectTypeName() const override { return next->GetObjectTypeName(); }
@@ -778,7 +847,7 @@ namespace Travel
 					if (a_stack && a_stack->top) {
 						auto* frame = a_stack->top;
 						auto& argument = a_stack->GetStackFrameVariable(frame, 0, a_stack->GetPageForFrame(frame));
-						OnScriptTravel(argument.Unpack<RE::TESObjectREFR*>());
+						if (OnScriptTravel(argument.Unpack<RE::TESObjectREFR*>())) return nothing->Call(a_stack, a_logger, a_vm, a_fromTasklets);
 					}
 				} catch (const std::exception& e) {
 					logger::error("Game.FastTravel: {}", e.what());
@@ -787,7 +856,10 @@ namespace Travel
 			}
 
 		private:
+			static void Nothing(RE::StaticFunctionTag*, RE::TESObjectREFR*) {}
+
 			RE::BSTSmartPointer<RE::BSScript::IFunction> next;
+			RE::BSTSmartPointer<RE::BSScript::IFunction> nothing;
 		};
 
 		// Safe to call again: it only wraps when the slot no longer holds our own wrapper.
@@ -922,6 +994,7 @@ namespace Travel
 		save(g_trip.landing.get(), g_trip.originalPos, g_trip.originalAngle);
 		save(g_trip.alsoMoved.get(), g_trip.alsoPos, g_trip.alsoAngle);
 		Encounter::Save(a_intfc);
+		Convoy::Save(a_intfc);
 	}
 
 	void Load(SKSE::SerializationInterface* a_intfc)
@@ -937,7 +1010,7 @@ namespace Travel
 						g_restoreAfterLoad.push_back(moved);
 					}
 				}
-			} else {
+			} else if (!Convoy::Load(a_intfc, type, length)) {
 				Encounter::Load(a_intfc, type, length);
 			}
 		}
@@ -949,6 +1022,8 @@ namespace Travel
 		MapJourney::Discard();
 		Cancel("another game is being loaded");
 		Encounter::Revert();
+		Convoy::Revert();
+		g_passThrough = 0;
 		Pool::Reset();
 		g_placesBuilt = false;
 		g_restoreAfterLoad.clear();

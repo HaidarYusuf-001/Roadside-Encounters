@@ -19,6 +19,7 @@ namespace Encounter
 			Clock::time_point   expires;
 		};
 		std::vector<PendingCombat> g_pending;
+		std::vector<RE::ObjectRefHandle> g_spawned;
 
 		struct Protected
 		{
@@ -30,6 +31,14 @@ namespace Encounter
 		bool                   g_immune{ false };
 		bool                   g_godWasOn{ false };
 		Clock::time_point      g_immuneUntil{};
+
+		// The flag the console command "tgm" toggles. It is written directly: asking the engine to switch god
+		// mode off right before it was switched on again left it stuck on.
+		bool& GodMode()
+		{
+			static REL::Relocation<bool*> flag{ RELOCATION_ID(517711, 404238) };
+			return *flag;
+		}
 
 		// Ghosted actors cannot be hit at all. There is no native setter, so ask the Papyrus one.
 		void SetGhost(RE::Actor* a_actor, bool a_ghost)
@@ -111,6 +120,7 @@ namespace Encounter
 			return 0;
 		}
 		int spawned = 0;
+		g_spawned.clear();
 		for (std::size_t i = 0; i < a_plan.enemies.size() && i < a_plan.spots.size(); ++i) {
 			auto* form = RE::TESForm::LookupByID(a_plan.enemies[i].base);
 			auto* base = form ? form->As<RE::TESBoundObject>() : nullptr;
@@ -135,6 +145,7 @@ namespace Encounter
 				continue;
 			}
 			const auto now = Clock::now();
+			g_spawned.push_back(handle);
 			g_pending.push_back({ handle, now + std::chrono::milliseconds(1200 + 250 * spawned), now + std::chrono::seconds(20) });
 			++spawned;
 			logger::info("Spawned '{}' ({}) level {} ref {:08X} base {:08X} at ({:.0f}, {:.0f}, {:.0f}).", actor->GetName() ? actor->GetName() : "?",
@@ -143,14 +154,20 @@ namespace Encounter
 		return spawned;
 	}
 
+	const std::vector<RE::ObjectRefHandle>& Spawned() { return g_spawned; }
+
 	void BeginImmunity(RE::PlayerCharacter* a_player)
 	{
 		const auto& settings = Settings::Get();
 		if (!a_player || !settings.invulnerable || settings.invulnerableSeconds <= 0.0f) return;
-		EndImmunity();
-		g_godWasOn = RE::PlayerCharacter::IsGodMode();
-		if (!g_godWasOn) a_player->SetGodMode(true);
+		// A running immunity is only prolonged: what was on before it must not be read again.
+		if (!g_immune) {
+			EndImmunity();  // anything left over from a save made during an immunity
+			g_godWasOn = GodMode();
+		}
+		GodMode() = true;
 		for (auto* actor : Followers(a_player)) {
+			if (std::ranges::any_of(g_protected, [&](const Protected& e) { return e.actor == actor->GetFormID(); })) continue;
 			auto&     flags = actor->GetActorRuntimeData().boolFlags;
 			Protected entry;
 			entry.actor = actor->GetFormID();
@@ -175,11 +192,9 @@ namespace Encounter
 		if (!g_immune && g_protected.empty()) return;
 		for (const auto& entry : g_protected) Release(entry);
 		g_protected.clear();
-		if (g_immune && !g_godWasOn) {
-			if (auto* player = RE::PlayerCharacter::GetSingleton()) player->SetGodMode(false);
-		}
+		if (g_immune && !g_godWasOn) GodMode() = false;
 		g_immune = false;
-		logger::info("Immunity ended.");
+		logger::info("Immunity ended; god mode is {}.", GodMode() ? "on (it was already on before the trip)" : "off");
 	}
 
 	void Tick(RE::PlayerCharacter* a_player)
@@ -193,9 +208,7 @@ namespace Encounter
 		g_pending.clear();
 		// God mode and actor flags can survive a load, so clear them here without calling into Papyrus.
 		// The ghost state comes back from the save (and our co-save record covers a save made mid-immunity).
-		if (g_immune && !g_godWasOn) {
-			if (auto* player = RE::PlayerCharacter::GetSingleton()) player->SetGodMode(false);
-		}
+		if (g_immune && !g_godWasOn) GodMode() = false;
 		for (const auto& entry : g_protected) {
 			auto* actor = RE::TESForm::LookupByID<RE::Actor>(entry.actor);
 			if (actor && !entry.wasEssential) actor->GetActorRuntimeData().boolFlags.reset(RE::Actor::BOOL_FLAGS::kEssential);

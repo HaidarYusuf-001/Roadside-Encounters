@@ -15,6 +15,11 @@ namespace Seamless
 	// Unpauses the game behind the map and moves the player to the landing reference.
 	void Depart(RE::MapMenu* a_map, RE::ObjectRefHandle a_landing);
 
+	// Once the area is there the world is paused again, so nothing can happen to the player before the
+	// map closes; Release lets it run for the arrival.
+	void Hold(RE::MapMenu* a_map);
+	void Release(RE::MapMenu* a_map);
+
 	// Every frame while the map is up: holds the player in place until the area has loaded.
 	void Tick();
 

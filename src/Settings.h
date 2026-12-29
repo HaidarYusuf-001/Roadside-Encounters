@@ -50,7 +50,8 @@ struct Settings
 	bool  mapJourney{ false };  // walk a marker along the road on the map before the loading screen
 	float mapJourneyMinSeconds{ 5.0f };
 	float mapJourneyMaxSeconds{ 15.0f };
-	bool  mapJourneySeamless{ true };         // move the player behind the map instead of a loading screen
+	int   mapJourneyPathStyle{ 1 };           // 0 line, 1 dashes, 2 dots, 3 rings, 4 gold coins
+	int   mapJourneyIcon{ 1 };                // 0 arrow, 1 goblin, 2 wolf, 3 fox
 	float mapJourneyViewWidth{ 25000.0f };    // zoom during the journey: game units across the screen
 
 	// -------------------------------------------------------------------- [Pool]

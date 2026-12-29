@@ -1,0 +1,259 @@
+#include "Convoy.h"
+
+namespace Convoy
+{
+	namespace
+	{
+		using Clock = std::chrono::steady_clock;
+
+		constexpr std::uint32_t kRecord = 'CRWD';
+		constexpr RE::FormID    kHorseRace = 0x000131FD;  // Skyrim.esm
+		constexpr float         kCartSearch = 2500.0f;    // from the player
+		constexpr float         kRemoveDistance = 15000.0f;
+
+		struct Made
+		{
+			RE::FormID   ref{ 0 };
+			RE::NiPoint3 pos{};
+		};
+		std::vector<Made> g_made;
+
+		struct Waiting
+		{
+			RE::ObjectRefHandle handle;
+			Item::Kind          kind{};
+			Clock::time_point   after;
+			Clock::time_point   expires;
+		};
+		std::vector<Waiting>             g_waiting;
+		std::vector<RE::ObjectRefHandle> g_enemies;
+
+		std::string Lower(const char* a_text)
+		{
+			std::string out = a_text ? a_text : "";
+			for (auto& c : out) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+			return out;
+		}
+
+		bool LooksLikeCart(const RE::TESBoundObject& a_base)
+		{
+			if (a_base.Is(RE::FormType::NPC)) return false;
+			const auto* model = a_base.As<RE::TESModel>();
+			if (!model) return false;
+			const auto path = Lower(model->GetModel());
+			for (const char* word : { "carriage", "wagon", "\\cart", "farmcart", "handcart", "cart0" }) {
+				if (path.find(word) != std::string::npos) return true;
+			}
+			return false;
+		}
+
+		bool IsHorse(const RE::Actor& a_actor)
+		{
+			const auto* race = a_actor.GetRace();
+			return race && (race->GetFormID() == kHorseRace || Lower(race->GetName()).find("horse") != std::string::npos);
+		}
+
+		bool FromCarriageMod(const RE::TESForm* a_form)
+		{
+			const auto* file = a_form ? a_form->GetFile(0) : nullptr;
+			return file && Lower(file->fileName).find("carriage") != std::string::npos;
+		}
+
+		// A levelled actor's base is a temporary form; go back to the one it was made from.
+		RE::TESBoundObject* LastingBase(RE::TESObjectREFR& a_ref)
+		{
+			auto* base = a_ref.GetBaseObject();
+			if (base && base->GetFormID() >= 0xFF000000) {
+				const auto* levelled = a_ref.extraList.GetByType<RE::ExtraLeveledCreature>();
+				base = levelled ? levelled->originalBase : nullptr;
+			}
+			return base;
+		}
+
+		Item Describe(Item::Kind a_kind, RE::TESObjectREFR& a_ref, const RE::TESBoundObject& a_base, const RE::TESObjectREFR& a_cart)
+		{
+			const float yaw = a_cart.GetAngleZ();
+			const auto  d = a_ref.GetPosition() - a_cart.GetPosition();
+			Item        item;
+			item.kind = a_kind;
+			item.base = a_base.GetFormID();
+			// Into the cart's frame: x to its right, y ahead of it.
+			item.offset = { d.x * std::cos(yaw) - d.y * std::sin(yaw), d.x * std::sin(yaw) + d.y * std::cos(yaw), d.z };
+			item.yaw = a_ref.GetAngleZ() - yaw;
+			return item;
+		}
+	}
+
+	Crew Capture(RE::PlayerCharacter* a_player)
+	{
+		Crew  crew;
+		auto* tes = RE::TES::GetSingleton();
+		if (!tes || !a_player) return crew;
+
+		std::vector<RE::TESObjectREFR*> carts;
+		std::vector<RE::Actor*>         actors;
+		tes->ForEachReferenceInRange(a_player, kCartSearch + 1500.0f, [&](RE::TESObjectREFR* a_ref) {
+			if (a_ref && !a_ref->IsDisabled() && !a_ref->IsDeleted() && a_ref->GetBaseObject()) {
+				if (auto* actor = a_ref->As<RE::Actor>()) {
+					if (actor != a_player && !actor->IsDead() && !actor->IsPlayerTeammate()) actors.push_back(actor);
+				} else if (LooksLikeCart(*a_ref->GetBaseObject())) {
+					carts.push_back(a_ref);
+				}
+			}
+			return RE::BSContainer::ForEachResult::kContinue;
+		});
+
+		auto gap = [](const RE::TESObjectREFR* a, const RE::TESObjectREFR* b) { return a->GetPosition().GetDistance(b->GetPosition()); };
+		RE::TESObjectREFR* main = nullptr;
+		for (auto* cart : carts) {
+			if (gap(cart, a_player) <= kCartSearch && (!main || gap(cart, a_player) < gap(main, a_player))) main = cart;
+		}
+		if (!main) {
+			logger::info("Carriage: no cart was found around the player, so none is left at the ambush.");
+			return crew;
+		}
+		float land = 0.0f;
+		if (tes->GetLandHeight(main->GetPosition(), land)) crew.height = std::clamp(main->GetPosition().z - land, 0.0f, 150.0f);
+
+		for (auto* cart : carts) {
+			if (gap(cart, main) <= 250.0f && crew.items.size() < 8) crew.items.push_back(Describe(Item::Kind::kCart, *cart, *cart->GetBaseObject(), *main));
+		}
+		std::ranges::sort(actors, [&](const RE::Actor* a, const RE::Actor* b) { return gap(a, main) < gap(b, main); });
+		bool horse = false, driver = false;
+		int  guards = 0;
+		for (auto* actor : actors) {
+			auto* base = LastingBase(*actor);
+			if (!base) continue;
+			const float distance = gap(actor, main);
+			std::optional<Item::Kind> kind;
+			if (IsHorse(*actor)) {
+				if (!horse && distance <= 600.0f) kind = Item::Kind::kHorse, horse = true;
+			} else if (!driver && distance <= 350.0f) {
+				kind = Item::Kind::kDriver, driver = true;
+			} else if (guards < 4 && ((FromCarriageMod(base) && distance <= 1500.0f) || (actor->IsGuard() && distance <= 350.0f))) {
+				kind = Item::Kind::kGuard, ++guards;
+			}
+			if (!kind) continue;
+			crew.items.push_back(Describe(*kind, *actor, *base, *main));
+			logger::info("Carriage: will keep '{}' ({}) with the cart.", actor->GetName() ? actor->GetName() : "?",
+				*kind == Item::Kind::kHorse ? "horse" : *kind == Item::Kind::kDriver ? "driver" : "guard");
+		}
+		logger::info("Carriage: {} cart part(s), horse {}, driver {}, {} guard(s).", std::ranges::count_if(crew.items, [](const Item& i) { return i.kind == Item::Kind::kCart; }),
+			horse ? "yes" : "no", driver ? "yes" : "no", guards);
+		return crew;
+	}
+
+	void Place(const Crew& a_crew, const RE::NiPoint3& a_position, float a_heading, const std::vector<RE::ObjectRefHandle>& a_enemies)
+	{
+		auto* tes = RE::TES::GetSingleton();
+		auto* data = RE::TESDataHandler::GetSingleton();
+		auto* player = RE::PlayerCharacter::GetSingleton();
+		auto* world = player ? player->GetWorldspace() : nullptr;
+		if (a_crew.items.empty() || !tes || !data || !world) return;
+		g_enemies = a_enemies;
+		const float s = std::sin(a_heading), c = std::cos(a_heading);
+		int         placed = 0, slot = 0;
+		for (const auto& item : a_crew.items) {
+			auto* form = RE::TESForm::LookupByID(item.base);
+			auto* base = form ? form->As<RE::TESBoundObject>() : nullptr;
+			if (!base) continue;
+			auto offset = item.offset;
+			// People get down and stand beside the cart instead of being dropped onto the seat.
+			if (item.kind == Item::Kind::kDriver || item.kind == Item::Kind::kGuard) {
+				offset = { (slot % 2 ? -1.0f : 1.0f) * 160.0f, -80.0f - 90.0f * static_cast<float>(slot / 2), 0.0f };
+				++slot;
+			}
+			RE::NiPoint3 pos{ a_position.x + offset.x * c + offset.y * s, a_position.y - offset.x * s + offset.y * c, a_position.z };
+			if (float land = 0.0f; tes->GetLandHeight(pos, land)) pos.z = land;
+			pos.z += item.kind == Item::Kind::kCart ? a_crew.height + offset.z : 16.0f;
+			auto* cell = tes->GetCell(pos);
+			if (!cell || !cell->IsExteriorCell() || !cell->IsAttached()) continue;
+			const auto handle = data->CreateReferenceAtLocation(base, pos, { 0.0f, 0.0f, a_heading + item.yaw }, cell, world, nullptr, nullptr,
+				RE::ObjectRefHandle{}, false, true);
+			const auto ref = handle.get();
+			if (!ref) continue;
+			const auto now = Clock::now();
+			g_made.push_back({ ref->GetFormID(), pos });
+			g_waiting.push_back({ handle, item.kind, now + std::chrono::milliseconds(2000), now + std::chrono::seconds(20) });
+			++placed;
+		}
+		logger::info("Carriage: left {} of {} thing(s) near ({:.0f}, {:.0f}).", placed, a_crew.items.size(), a_position.x, a_position.y);
+	}
+
+	void Tick(RE::PlayerCharacter* a_player)
+	{
+		const auto now = Clock::now();
+		for (auto it = g_waiting.begin(); it != g_waiting.end();) {
+			const auto ref = it->handle.get();
+			if (!ref || now > it->expires) {
+				it = g_waiting.erase(it);
+				continue;
+			}
+			auto* actor = ref->As<RE::Actor>();
+			if (now < it->after || !ref->Is3DLoaded() || (actor && !actor->GetCharController())) {
+				++it;
+				continue;
+			}
+			if (it->kind == Item::Kind::kCart) {
+				ref->SetMotionType(RE::hkpMotion::MotionType::kKeyframed, false);  // a movable cart must not roll away
+			} else if (actor && it->kind == Item::Kind::kGuard) {
+				RE::Actor* target = nullptr;
+				for (const auto& handle : g_enemies) {
+					const auto enemy = handle.get();
+					auto*      other = enemy ? enemy->As<RE::Actor>() : nullptr;
+					if (!other || other->IsDead() || !other->Is3DLoaded()) continue;
+					if (!target || other->GetPosition().GetDistance(actor->GetPosition()) < target->GetPosition().GetDistance(actor->GetPosition())) target = other;
+				}
+				if (target) actor->StartCombat(target);
+			}
+			it = g_waiting.erase(it);
+		}
+
+		if (g_made.empty() || !a_player || !a_player->Is3DLoaded()) return;
+		const auto* cell = a_player->GetParentCell();
+		if (cell && cell->IsInteriorCell()) return;
+		// Everything was placed within a few hundred units of the first.
+		if (a_player->GetPosition().GetDistance(g_made.front().pos) < kRemoveDistance) return;
+		for (const auto& made : g_made) {
+			if (auto* ref = RE::TESForm::LookupByID<RE::TESObjectREFR>(made.ref); ref && made.ref >= 0xFF000000) {
+				ref->Disable();
+				ref->SetDelete(true);
+			}
+		}
+		logger::info("Carriage: the copies left at an ambush were removed.");
+		g_made.clear();
+		g_waiting.clear();
+	}
+
+	void Revert()
+	{
+		g_made.clear();
+		g_waiting.clear();
+		g_enemies.clear();
+	}
+
+	void Save(SKSE::SerializationInterface* a_intfc)
+	{
+		if (g_made.empty() || !a_intfc->OpenRecord(kRecord, 1)) return;
+		const auto count = static_cast<std::uint32_t>(g_made.size());
+		a_intfc->WriteRecordData(count);
+		for (const auto& made : g_made) a_intfc->WriteRecordData(made);
+	}
+
+	bool Load(SKSE::SerializationInterface* a_intfc, std::uint32_t a_type, std::uint32_t a_length)
+	{
+		if (a_type != kRecord) return false;
+		std::uint32_t count = 0;
+		if (a_length < sizeof(count)) return true;
+		a_intfc->ReadRecordData(count);
+		for (std::uint32_t i = 0; i < count && i < 64; ++i) {
+			Made made;
+			if (a_intfc->ReadRecordData(made) != sizeof(made)) break;
+			if (RE::FormID resolved = 0; a_intfc->ResolveFormID(made.ref, resolved)) {
+				made.ref = resolved;
+				g_made.push_back(made);
+			}
+		}
+		return true;
+	}
+}

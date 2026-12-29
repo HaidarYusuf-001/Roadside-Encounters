@@ -1,4 +1,4 @@
-# Roadside Encounters 0.8.0
+# Roadside Encounters 0.9.0
 
 An SKSE plugin for Skyrim SE/AE: fast travel (map click or carriage) can be interrupted by enemies on the road.
 
@@ -11,11 +11,15 @@ An SKSE plugin for Skyrim SE/AE: fast travel (map click or carriage) can be inte
 
 Otherwise, fast travel behaves as usual.
 
-**Animated journey (optional, off by default).** After you confirm map travel, the map stays open, zooming smoothly to a fixed level (`fMapJourneyViewWidth`). The map marker icons are hidden during the journey. A marker walks the road with the camera following; the road ahead is drawn and disappears as it is walked. It takes 5 to 15 seconds. Press Esc, Tab, E, Enter, Space, click, A or B to skip. Map travel only, not available with Sky Above. **The behaviour changed in 0.8.0 has not been tested in game.**
+**Animated journey (optional, off by default).** After you confirm map travel, or hire a carriage, the map stays open (or opens), zooms to a fixed level (`fMapJourneyViewWidth`), and a traveller walks the road with the camera following. The road ahead is drawn and disappears as it is walked. It takes 5 to 15 seconds by default. Press Esc, Tab, E, Enter, Space, click, A or B to skip. Not available with Sky Above. Choose the look of the road (`iMapJourneyPathStyle`) and the traveller (`iMapJourneyIcon`) in the menu or the INI.
 
-**No loading screen (experimental, on within the journey).** The game is unpaused behind the map and you are moved to the destination at the start of the animation, so the area loads while you watch. If the animation ends first, the marker waits until the area is ready; after 25 seconds the game's ordinary move (with a loading screen) is used. Enemies are placed while the screen is still black, then it fades in. It needs Skyrim 1.6.1130 or newer (1.6 and 1.7), or Skyrim Souls RE. The ordinary loading screen is still used when you are mounted, indoors, or travelling into or out of a walled city or another worldspace. Set `bMapJourneySeamless = false` to switch it off.
+**No loading screen.** Part of the journey: the game is unpaused behind the map while the destination loads, then paused again until the map closes. If it has not loaded after 25 seconds, the game's ordinary move (with a loading screen) is used. Enemies are placed while the screen is black, then it fades in. It needs Skyrim 1.6.1130 or newer, or Skyrim Souls RE. The ordinary loading screen is still used when you are mounted, indoors, or travelling into or out of a walled city or another worldspace.
 
-Because the game's own fast travel is not run in this mode, the mod does its work itself: moves followers and your horse, passes the travel time (by road distance, `fUnitsPerGameHour`) and sends the fast-travel-end event. Other mods that hook the fast travel confirmation itself will not see these trips.
+**Marker icons** are moved with the camera when the mod can reproduce where your map draws them; otherwise they are hidden for the journey.
+
+**Ambushed carriages.** The cart, horse, driver and guards that stood around you are copied onto the road short of the ambush, and the guards fight. The originals stay in town. The copies are removed once you are far away. Which objects count as the cart and crew is a guess from their models, names and plugin; the log lists what was found.
+
+**0.9.0 has not been tested in game.**
 
 The three engine patches that keep the unpaused map drawing correctly follow [Skyrim Souls RE](https://github.com/Vermunds/SkyrimSoulsRE) by Vermunds (GPL-3.0-or-later).
 
@@ -62,8 +66,9 @@ Use a backup save.
 7. **Sky Above** (if you use it). Test by map and by carriage: the camera should fly to the encounter point without a loading screen, and followers should arrive there too.
 8. **Optional features**, one at a time: travel time, followers, bandit camps.
 9. **Animated journey** (without Sky Above). Use a backup save.
-   - First with *No loading screen* **off**: the zoom is fixed, the marker icons move with the map, the road is drawn ahead, and the game loads afterwards.
-   - Then with it **on**: no loading screen, you stand at the destination when the map closes, followers are with you, game time has passed, and the map had no black squares or holes.
+   - The zoom settles before the traveller sets off, the marker icons stay on their places, the road is drawn ahead, there is no loading screen, you stand at the destination when the map closes, followers are with you, game time has passed, and the map had no black squares or holes.
+   - Set both durations to 30 seconds: nothing attacks before the map closes, and about 5 seconds after arriving `tgm` reports *God Mode Enabled* (so it was off).
+   - Hire a carriage with `bForceAmbush = true`: the map opens at the carriage, and the cart and its crew are behind you on the road.
    - Also try skipping at once, and a very far trip. If something is off, turn on *Detailed log*, repeat and send the log.
 10. **Turn off *Force an encounter*.**
 
@@ -83,7 +88,7 @@ If something goes wrong, turn on *Trace travel events* and *Detailed log*, repea
 | Dragons | off |
 | Giants | off |
 | Passive wildlife (fish, mudcrabs, horkers, mammoths, foxes, deer, livestock...) | never spawned |
-| Animated journey on the map | off; 5 to 15 seconds, 25,000 units across the screen, no loading screen |
+| Animated journey on the map | off; 5 to 15 seconds, 25,000 units across the screen, dashed road, goblin |
 
 ## Details
 

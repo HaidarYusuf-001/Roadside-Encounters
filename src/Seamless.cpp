@@ -211,6 +211,21 @@ namespace Seamless
 		logger::info("Moved to ({:.0f}, {:.0f}, {:.0f}) behind the map; waiting for the area to load.", target.x, target.y, target.z);
 	}
 
+	void Hold(RE::MapMenu* a_map)
+	{
+		auto* ui = RE::UI::GetSingleton();
+		if (!g_move || !ui || !a_map || a_map->menuFlags.all(RE::UI_MENU_FLAGS::kPausesGame)) return;
+		a_map->menuFlags.set(RE::UI_MENU_FLAGS::kPausesGame);
+		++ui->numPausesGame;
+		g_unpausedByUs = false;
+		logger::info("The area is loaded; the world is paused until the map closes.");
+	}
+
+	void Release(RE::MapMenu* a_map)
+	{
+		if (g_move) Unpause(a_map);
+	}
+
 	void Tick()
 	{
 		if (g_newCells) {

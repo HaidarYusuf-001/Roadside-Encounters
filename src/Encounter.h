@@ -19,6 +19,9 @@ namespace Encounter
 	// Returns how many were spawned.
 	int Spawn(RE::PlayerCharacter* a_player, const Plan& a_plan);
 
+	// The enemies of the last Spawn.
+	[[nodiscard]] const std::vector<RE::ObjectRefHandle>& Spawned();
+
 	void BeginImmunity(RE::PlayerCharacter* a_player);
 	void EndImmunity();
 	// Keeps a running immunity from running out (while the area is still loading).

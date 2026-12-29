@@ -1,3 +1,16 @@
+## 0.9.0 — map journey fixes, carriages, road styles and travellers
+
+Not yet tested in game.
+
+- **God mode stuck on:** the arrival immunity now writes the god mode flag itself, and a running immunity is only prolonged instead of being ended and started again.
+- **Attacked during the animation:** one second after the destination has loaded, the world is paused again until the map closes. Long animations are also no longer cut off after 25 seconds.
+- **Zoom:** gentler, done before the traveller sets off, and not changed after that.
+- **Marker icons:** placed by the mod after comparing its own projection with what the game drew. If they do not match on your map, they are hidden as before and the log says so.
+- **Carriages:** the map opens and the journey starts at the carriage. On an ambush, copies of the cart, horse, driver and guards are left on the road short of the ambush; guards join the fight.
+- **Road ahead:** line, dashes, dots, rings or gold coins (`iMapJourneyPathStyle`).
+- **Traveller:** arrow, goblin, wolf head or fox, animated (`iMapJourneyIcon`).
+- **One switch:** the animated journey always travels without a loading screen where it can; `bMapJourneySeamless` is gone.
+
 ## 0.8.0 — hidden icons, smooth zoom
 
 Not yet tested in game.
