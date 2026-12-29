@@ -21,6 +21,8 @@ namespace Encounter
 
 	void BeginImmunity(RE::PlayerCharacter* a_player);
 	void EndImmunity();
+	// Keeps a running immunity from running out (while the area is still loading).
+	void ExtendImmunity();
 
 	// Every frame on the main thread.
 	void Tick(RE::PlayerCharacter* a_player);

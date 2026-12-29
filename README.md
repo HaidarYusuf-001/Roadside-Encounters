@@ -1,4 +1,4 @@
-# Roadside Encounters 0.5.0
+# Roadside Encounters 0.7.0
 
 An SKSE plugin for Skyrim SE/AE: fast travel (map click or carriage) can be interrupted by enemies on the road.
 
@@ -11,7 +11,13 @@ An SKSE plugin for Skyrim SE/AE: fast travel (map click or carriage) can be inte
 
 Otherwise, fast travel behaves as usual.
 
-**Animated journey (optional, off by default).** After you confirm map travel, the map stays open and a marker walks the road to the destination or the encounter point, with the camera following, in 5 to 15 seconds. Then the game loads once, as usual. Press Esc, Tab, E, Enter, Space, click, A or B to skip. It applies to map travel only and is not available with Sky Above. **Not yet tested in game.**
+**Animated journey (optional, off by default).** After you confirm map travel, the map stays open, zoomed to a fixed level (the mod scrolls all the way in, then `iMapJourneyZoomOut` notches back out). A marker walks the road with the camera following; the road ahead is drawn and disappears as it is walked. It takes 5 to 15 seconds. Press Esc, Tab, E, Enter, Space, click, A or B to skip. Map travel only, not available with Sky Above. **The behaviour changed in 0.7.0 has not been tested in game.**
+
+**No loading screen (experimental, on within the journey).** The game is unpaused behind the map and you are moved to the destination at the start of the animation, so the area loads while you watch. If the animation ends first, the marker waits until the area is ready; after 25 seconds the game's ordinary move (with a loading screen) is used. Enemies are placed while the screen is still black, then it fades in. It needs Skyrim 1.6.1130 or newer (1.6 and 1.7), or Skyrim Souls RE. The ordinary loading screen is still used when you are mounted, indoors, or travelling into or out of a walled city or another worldspace. Set `bMapJourneySeamless = false` to switch it off.
+
+Because the game's own fast travel is not run in this mode, the mod does its work itself: moves followers and your horse, passes the travel time (by road distance, `fUnitsPerGameHour`) and sends the fast-travel-end event. Other mods that hook the fast travel confirmation itself will not see these trips.
+
+The three engine patches that keep the unpaused map drawing correctly follow [Skyrim Souls RE](https://github.com/Vermunds/SkyrimSoulsRE) by Vermunds (GPL-3.0-or-later).
 
 **Starting inside a walled city**, the route begins at that city's fast travel point (or its gate).
 
@@ -55,7 +61,10 @@ Use a backup save.
 6. **Walled city.** From inside Whiterun or Solitude, fast travel somewhere far.
 7. **Sky Above** (if you use it). Test by map and by carriage: the camera should fly to the encounter point without a loading screen, and followers should arrive there too.
 8. **Optional features**, one at a time: travel time, followers, bandit camps.
-9. **Animated journey.** Turn it on (without Sky Above) and travel both short and far. Check that the camera follows the marker, the marker sits on the roads, skipping works, and the game loads afterwards. If something is off, turn on *Detailed log*, repeat and send the log.
+9. **Animated journey** (without Sky Above). Use a backup save.
+   - First with *No loading screen* **off**: the zoom is fixed, the marker icons move with the map, the road is drawn ahead, and the game loads afterwards.
+   - Then with it **on**: no loading screen, you stand at the destination when the map closes, followers are with you, game time has passed, and the map had no black squares or holes.
+   - Also try skipping at once, and a very far trip. If something is off, turn on *Detailed log*, repeat and send the log.
 10. **Turn off *Force an encounter*.**
 
 If something goes wrong, turn on *Trace travel events* and *Detailed log*, repeat, then send `Documents/My Games/Skyrim Special Edition/SKSE/RoadsideEncounters.log` (and `SeamlessFastTravel.log` with Sky Above) together with your game version.
@@ -74,7 +83,7 @@ If something goes wrong, turn on *Trace travel events* and *Detailed log*, repea
 | Dragons | off |
 | Giants | off |
 | Passive wildlife (fish, mudcrabs, horkers, mammoths, foxes, deer, livestock...) | never spawned |
-| Animated journey on the map | off; 5 to 15 seconds |
+| Animated journey on the map | off; 5 to 15 seconds, zoom 3 notches out from closest, no loading screen |
 
 ## Details
 

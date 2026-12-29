@@ -1,5 +1,7 @@
 #include "MapJourney.h"
 
+#include "MapControls.h"
+#include "Seamless.h"
 #include "Settings.h"
 
 namespace MapJourney
@@ -14,6 +16,11 @@ namespace MapJourney
 		constexpr float       kHold = 0.8f;            // pause at the end of the road
 		constexpr float       kHoldEncounter = 1.6f;   // longer, to show the ambush mark
 		constexpr float       kSkipGuard = 0.4f;       // ignores the click that confirmed the travel
+		constexpr float       kDepartAt = 0.6f;        // the player is moved once the camera has settled on the start
+		constexpr float       kLoadLimit = 25.0f;      // seconds to wait for the area before giving up
+		constexpr float       kFade = 0.5f;            // to black, over the map
+		constexpr float       kBlack = 0.4f;           // stays black while the game takes over
+		constexpr float       kNotchEvery = 0.08f;     // between wheel notches
 
 		struct Journey
 		{
@@ -24,6 +31,24 @@ namespace MapJourney
 			std::int32_t                                       selected{ -1 };
 			Plan                                               plan;
 			std::vector<float>                                 along;     // distance along plan.path, per point
+			float                                              surface{ 0.0f };  // height of a flat map sheet, 0 for a 3D map
+			// fixed zoom: wheel in until the camera stops, then a set number of notches back out
+			Clock::time_point                                  lastNotch{};
+			Clock::time_point                                  lastDrop{};
+			float                                              startHeight{ 0.0f };
+			float                                              lowest{ 0.0f };
+			int                                                notchesIn{ 0 };
+			int                                                notchesOut{ 0 };
+			bool                                               zoomedIn{ false };
+			// marker icons
+			std::optional<RE::NiPoint3>                        lastHead;
+			bool                                               flip{ false };
+			double                                             signature{ 0.0 };
+			int                                                iconChanges{ 0 };
+			// the end of a journey without a loading screen
+			std::optional<Clock::time_point>                   fading;
+			std::optional<Clock::time_point>                   closing;
+			bool                                               departAsked{ false };
 			Clock::time_point                                  started{};
 			Clock::time_point                                  lastFrame{};
 			Clock::time_point                                  lastTrace{};
@@ -139,7 +164,7 @@ namespace MapJourney
 			void Style(float a_width, std::uint32_t a_color, float a_alpha) { Call("lineStyle", { a_width, static_cast<double>(a_color), a_alpha }); }
 			void Move(float a_x, float a_y) { Call("moveTo", { a_x, a_y }); }
 			void Line(float a_x, float a_y) { Call("lineTo", { a_x, a_y }); }
-			void Fill(std::uint32_t a_color) { Call("beginFill", { static_cast<double>(a_color), 100.0 }); }
+			void Fill(std::uint32_t a_color, float a_alpha = 100.0f) { Call("beginFill", { static_cast<double>(a_color), a_alpha }); }
 			void EndFill() { Call("endFill", {}); }
 		};
 
@@ -155,16 +180,18 @@ namespace MapJourney
 			return canvas;
 		}
 
-		void DrawTrail(Canvas& a_canvas, RE::NiCamera& a_lens, const Journey& a_journey, std::size_t a_index, const RE::NiPoint3& a_head)
+		// The road still to be walked, from the marker onwards; what has been walked disappears.
+		void DrawPathAhead(Canvas& a_canvas, RE::NiCamera& a_lens, const Journey& a_journey, std::size_t a_index, const RE::NiPoint3& a_head)
 		{
 			const auto&       path = a_journey.plan.path;
-			const std::size_t step = std::max<std::size_t>(1, a_index / 160);
+			const std::size_t step = std::max<std::size_t>(1, path.size() / 600);
 			const auto        draw = [&](std::uint32_t a_color, float a_width, float a_alpha) {
 				a_canvas.Style(a_width, a_color, a_alpha);
 				bool open = false;
 				auto add = [&](const RE::NiPoint3& a_point) {
 					const auto p = Project(a_lens, a_point);
-					if (!p) {
+					// Points far outside the screen are not worth sending to the movie.
+					if (!p || p->x < -0.5f || p->x > 1.5f || p->y < -0.5f || p->y > 1.5f) {
 						open = false;
 						return;
 					}
@@ -172,11 +199,24 @@ namespace MapJourney
 					else a_canvas.Move(a_canvas.X(*p), a_canvas.Y(*p));
 					open = true;
 				};
-				for (std::size_t i = 0; i <= a_index && i < path.size(); i += step) add(path[i]);
 				add(a_head);
+				// Multiples of the step, so that the line does not wobble as the marker advances.
+				for (std::size_t i = (a_index / step + 1) * step; i + 1 < path.size(); i += step) add(path[i]);
+				add(path.back());
 			};
-			draw(0x1A140C, a_canvas.Unit() * 0.9f, 70.0f);  // dark edge, readable on snow and forest alike
-			draw(0xE8D29A, a_canvas.Unit() * 0.4f, 100.0f);
+			draw(0x1A140C, a_canvas.Unit() * 1.1f, 75.0f);  // dark edge, readable on snow and forest alike
+			draw(0xF2D37A, a_canvas.Unit() * 0.55f, 100.0f);
+			if (const auto end = Project(a_lens, path.back())) {
+				const float x = a_canvas.X(*end), y = a_canvas.Y(*end), size = a_canvas.Unit() * 0.9f;
+				a_canvas.Style(a_canvas.Unit() * 0.3f, 0x1A140C, 100.0f);
+				a_canvas.Fill(0xF2D37A);
+				a_canvas.Move(x, y - size);
+				a_canvas.Line(x + size, y);
+				a_canvas.Line(x, y + size);
+				a_canvas.Line(x - size, y);
+				a_canvas.Line(x, y - size);
+				a_canvas.EndFill();
+			}
 		}
 
 		void DrawTraveller(Canvas& a_canvas, const ScreenPoint& a_at, const std::optional<ScreenPoint>& a_ahead)
@@ -214,7 +254,122 @@ namespace MapJourney
 			}
 		}
 
+		// ------------------------------------------------------------------ the game's own controls
+		void Zoom(Journey& a_journey, RE::MapMenu* a_map, float a_height)
+		{
+			const auto now = Clock::now();
+			if (a_journey.startHeight == 0.0f) {
+				a_journey.startHeight = a_journey.lowest = a_height;
+				a_journey.lastDrop = now;
+			}
+			if (a_height < a_journey.lowest - 20.0f) {
+				a_journey.lowest = a_height;
+				a_journey.lastDrop = now;
+			}
+			if (Seconds(now - a_journey.lastNotch) < kNotchEvery) return;
+			a_journey.lastNotch = now;
+			if (!a_journey.zoomedIn) {
+				// The closest view depends on the map mod; it is reached when the camera stops coming down.
+				if ((Seconds(now - a_journey.lastDrop) > 0.4f && a_journey.notchesIn >= 6) || a_journey.notchesIn >= 60) {
+					a_journey.zoomedIn = true;
+				} else {
+					MapControls::Zoom(a_map, true);
+					++a_journey.notchesIn;
+				}
+			} else if (a_journey.notchesOut < a_journey.plan.zoomOut) {
+				MapControls::Zoom(a_map, false);
+				++a_journey.notchesOut;
+			}
+		}
+
+		// The game redraws the marker icons when its own controls move the camera. The camera is put where
+		// it belongs directly; this gives the pan control a light push so that the game notices.
+		void Nudge(Journey& a_journey, RE::MapMenu* a_map, RE::NiCamera& a_lens, const RE::NiPoint3& a_head)
+		{
+			constexpr float kPush = 0.15f;
+			float           x = 0.0f, y = 0.0f;
+			if (a_journey.lastHead) {
+				const auto before = Project(a_lens, *a_journey.lastHead);
+				const auto after = Project(a_lens, a_head);
+				if (before && after) {
+					const float dx = after->x - before->x, dy = before->y - after->y;  // up is positive
+					if (const float length = std::hypot(dx, dy); length > 1e-5f) {
+						x = kPush * dx / length;
+						y = kPush * dy / length;
+					}
+				}
+			}
+			a_journey.lastHead = a_head;
+			if (x == 0.0f && y == 0.0f) {
+				// Standing still: push one way and back.
+				a_journey.flip = !a_journey.flip;
+				x = a_journey.flip ? kPush : -kPush;
+			}
+			MapControls::Pan(a_map, x, y);
+		}
+
+		// For the log only: how often the game actually moved the icons.
+		void CountIconChanges(Journey& a_journey, RE::MapMenu::RUNTIME_DATA2& a_data)
+		{
+			RE::GFxValue array, value;
+			if (!a_data.mapMovie.IsObject() || !a_data.mapMovie.GetMember("MarkerData", &array) || !array.IsArray()) return;
+			double signature = 0.0;
+			for (std::uint32_t i = 1; i < array.GetArraySize(); i += 4) {
+				if (array.GetElement(i, &value) && value.IsNumber()) signature += value.GetNumber();
+			}
+			if (signature != a_journey.signature) {
+				a_journey.signature = signature;
+				++a_journey.iconChanges;
+			}
+		}
+
+		// Calls the game's own Game.FadeOutGame(false, true, ...): from black back to the world.
+		void FadeInFromBlack()
+		{
+			auto* vm = RE::BSScript::Internal::VirtualMachine::GetSingleton();
+			if (!vm) return;
+			RE::BSTSmartPointer<RE::BSScript::IStackCallbackFunctor> result;
+			vm->DispatchStaticCall("Game", "FadeOutGame", RE::MakeFunctionArguments(false, true, kBlack + 0.3f, 0.8f), result);
+		}
+
 		// ------------------------------------------------------------------ per frame
+		// Behind the black screen: hand the player back to the game and run the arrival (enemies included).
+		void ArriveBehindMap()
+		{
+			if (!g_journey) return;
+			const bool loaded = Seamless::Ready();
+			logger::info("Map journey: area {} after {:.1f} s; camera height {:.0f} -> {:.0f} ({} notches in, {} out); icons moved {} times.",
+				loaded ? "loaded" : "NOT loaded", Seamless::SecondsSinceDeparture(), g_journey->startHeight, g_journey->lowest,
+				g_journey->notchesIn, g_journey->notchesOut, g_journey->iconChanges);
+			Seamless::Finish();
+			FadeInFromBlack();
+			if (g_journey->plan.arrived) g_journey->plan.arrived(loaded);
+			g_journey->closing = Clock::now() + std::chrono::milliseconds(static_cast<int>(kBlack * 1000.0f));
+		}
+
+		void CloseMap()
+		{
+			g_journey.reset();
+			if (auto* queue = RE::UIMessageQueue::GetSingleton()) {
+				queue->AddMessage(RE::MapMenu::MENU_NAME, RE::UI_MESSAGE_TYPE::kHide, nullptr);
+			}
+		}
+
+		void DrawBlack(RE::GFxMovieView& a_movie, float a_alpha)
+		{
+			auto canvas = OpenCanvas(a_movie);
+			if (!canvas) return;
+			const auto& f = canvas->frame;
+			canvas->Call("lineStyle", {});
+			canvas->Fill(0x000000, 100.0f * a_alpha);
+			canvas->Move(f.left - 20.0f, f.top - 20.0f);
+			canvas->Line(f.right + 20.0f, f.top - 20.0f);
+			canvas->Line(f.right + 20.0f, f.bottom + 20.0f);
+			canvas->Line(f.left - 20.0f, f.bottom + 20.0f);
+			canvas->Line(f.left - 20.0f, f.top - 20.0f);
+			canvas->EndFill();
+		}
+
 		void RunConfirmation()
 		{
 			SKSE::GetTaskInterface()->AddTask([] {
@@ -248,26 +403,69 @@ namespace MapJourney
 			auto* movie = a_map->uiMovie.get();
 			auto* state = data ? WorldState(data->camera) : nullptr;
 			auto* lens = data ? Lens(data->camera) : nullptr;
+			const bool over = journey.skip || time >= total || !movie;
 
-			if (journey.skip || time >= total || !movie) {
+			if (journey.closing) {
+				if (movie) DrawBlack(*movie, 1.0f);
+				if (now >= *journey.closing) CloseMap();
+				return;
+			}
+			if (journey.fading) {
+				const float alpha = std::min(1.0f, Seconds(now - *journey.fading) / kFade);
+				if (movie) DrawBlack(*movie, alpha);
+				SKSE::GetTaskInterface()->AddTask([] {
+					if (g_journey) Seamless::Tick();
+				});
+				if (alpha >= 1.0f) {
+					journey.queued = true;  // until the arrival has run
+					SKSE::GetTaskInterface()->AddTask([] {
+						ArriveBehindMap();
+						if (g_journey) g_journey->queued = false;
+					});
+				}
+				return;
+			}
+
+			if (journey.plan.seamless) {
+				// Moving the player is game work, not UI work: run it as a task.
+				if (!journey.departAsked && (time >= kDepartAt || over)) {
+					journey.departAsked = true;
+					SKSE::GetTaskInterface()->AddTask([] {
+						if (!g_journey) return;
+						auto* ui = RE::UI::GetSingleton();
+						auto  map = ui ? ui->GetMenu<RE::MapMenu>() : nullptr;
+						if (map) Seamless::Depart(map.get(), g_journey->plan.landing);
+						if (!Seamless::Departed()) g_journey->plan.seamless = false;
+					});
+				} else if (Seamless::Departed()) {
+					SKSE::GetTaskInterface()->AddTask([] {
+						if (g_journey) Seamless::Tick();
+					});
+					if ((over && Seamless::Ready()) || Seamless::SecondsSinceDeparture() >= kLoadLimit) journey.fading = now;
+				}
+			} else if (over) {
 				journey.queued = true;
 				RunConfirmation();
 				return;
 			}
-			if (!state || !lens) return;
+			if (!state || !lens || !movie) return;
 
-			const float t = std::clamp((time - kLeadIn) / journey.plan.seconds, 0.0f, 1.0f);
+			// Once over (skipped, or the area still loading) the marker rests at its stop.
+			const float t = journey.skip ? 1.0f : std::clamp((time - kLeadIn) / journey.plan.seconds, 0.0f, 1.0f);
 			const float eased = 0.5f * t + 0.5f * t * t * (3.0f - 2.0f * t);
-			const float length = journey.along.back();
+			const float length = journey.along[journey.plan.stop];
 			std::size_t index = 0, ignored = 0;
 			const auto  head = PointAt(journey, length * eased, index);
-			const auto  ahead = PointAt(journey, std::min(length, length * eased + 1500.0f), ignored);
+			const auto  ahead = PointAt(journey, std::min(journey.along.back(), length * eased + 1500.0f), ignored);
 
 			Follow(journey, *state, *lens, head, delta);
+			Zoom(journey, a_map, state->currentPosition.z);
+			Nudge(journey, a_map, *lens, head);
+			CountIconChanges(journey, *data);
 
 			auto canvas = OpenCanvas(*movie);
 			if (!canvas) return;
-			DrawTrail(*canvas, *lens, journey, index, head);
+			DrawPathAhead(*canvas, *lens, journey, index, head);
 			const auto at = Project(*lens, head);
 			if (at) {
 				if (journey.plan.encounter && t >= 1.0f) DrawAmbushMark(*canvas, *at, time);
@@ -367,6 +565,13 @@ namespace MapJourney
 		journey.marker = runtime->mapMarker;
 		journey.selected = data->selectedMarker;
 		journey.plan = std::move(a_plan);
+		journey.plan.stop = std::min(journey.plan.stop, journey.plan.path.size() - 1);
+
+		// Flat paper maps (FWMF and the like) lie on a sheet high above the world.
+		const auto* sheetWorld = world;
+		for (int i = 0; i < 8 && sheetWorld->parentWorld && sheetWorld->worldMapOffsetData.mapOffsetZ <= 1000.0f; ++i) sheetWorld = sheetWorld->parentWorld;
+		if (sheetWorld->worldMapOffsetData.mapOffsetZ > 1000.0f) journey.surface = sheetWorld->worldMapOffsetData.mapOffsetZ;
+
 
 		// The route is made of 256-unit blocks; average neighbours so the walk does not zigzag.
 		auto& path = journey.plan.path;
@@ -377,17 +582,38 @@ namespace MapJourney
 			for (std::size_t j = i - reach; j <= i + reach; ++j) sum += raw[j];
 			path[i] = sum / static_cast<float>(2 * reach + 1);
 		}
+		if (journey.surface > 0.0f) {
+			for (auto& point : path) point.z = journey.surface;
+		}
 		journey.along.push_back(0.0f);
 		for (std::size_t i = 1; i < path.size(); ++i) {
 			journey.along.push_back(journey.along.back() + path[i].GetDistance(path[i - 1]));
 		}
 		journey.started = journey.lastFrame = Clock::now();
-		logger::info("Map journey: {:.0f} units in {:.1f} s.", journey.along.back(), journey.plan.seconds);
+		logger::info("Map journey: {:.0f} units in {:.1f} s{}.", journey.along[journey.plan.stop], journey.plan.seconds,
+			journey.plan.seamless ? ", without a loading screen" : "");
 		g_journey = std::move(journey);
 		return true;
 	}
 
 	bool Active() { return g_journey.has_value(); }
 
-	void Discard() { g_journey.reset(); }
+	bool Interrupted()
+	{
+		if (!g_journey) return false;
+		if (g_journey->closing) {
+			g_journey.reset();  // already arrived
+			return true;
+		}
+		if (!Seamless::Departed()) return false;
+		ArriveBehindMap();
+		g_journey.reset();
+		return true;
+	}
+
+	void Discard()
+	{
+		g_journey.reset();
+		Seamless::Abort();
+	}
 }

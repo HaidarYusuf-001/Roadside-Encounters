@@ -165,6 +165,11 @@ namespace Encounter
 		logger::info("Immunity on for {:.1f} s (player and {} follower(s)).", settings.invulnerableSeconds, g_protected.size());
 	}
 
+	void ExtendImmunity()
+	{
+		if (g_immune) g_immuneUntil = std::max(g_immuneUntil, Clock::now() + std::chrono::seconds(3));
+	}
+
 	void EndImmunity()
 	{
 		if (!g_immune && g_protected.empty()) return;

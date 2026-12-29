@@ -50,6 +50,8 @@ struct Settings
 	bool  mapJourney{ false };  // walk a marker along the road on the map before the loading screen
 	float mapJourneyMinSeconds{ 5.0f };
 	float mapJourneyMaxSeconds{ 15.0f };
+	bool  mapJourneySeamless{ true };         // move the player behind the map instead of a loading screen
+	int   mapJourneyZoomOut{ 3 };             // zoom during the journey: wheel notches back from the closest view
 
 	// -------------------------------------------------------------------- [Pool]
 	bool  allowHumans{ true };

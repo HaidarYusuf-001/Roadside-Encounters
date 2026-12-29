@@ -222,11 +222,14 @@ namespace Menu
 			const bool skyAbove = Travel::GetStatus().skyAbove;
 			ImGuiMCP::BeginDisabled(skyAbove);
 			Check("Animated journey on the map", &d.mapJourney,
-				"A marker walks the road on the world map before the loading screen. Press Tab, Esc, E, click, A or B to skip. Map travel only.");
+				"A marker walks the road on the world map, with the way ahead drawn. Press Tab, Esc, E, click, A or B to skip. Map travel only.");
 			ImGuiMCP::BeginDisabled(!d.mapJourney);
 			Slider("Animation, short trips (seconds)", &d.mapJourneyMinSeconds, 2.0f, 30.0f, "%.0f", "");
 			Slider("Animation, long trips (seconds)", &d.mapJourneyMaxSeconds, 2.0f, 60.0f, "%.0f", "");
 			if (d.mapJourneyMaxSeconds < d.mapJourneyMinSeconds) d.mapJourneyMaxSeconds = d.mapJourneyMinSeconds;
+			if (ImGuiMCP::SliderInt("Zoom: wheel steps out from closest", &d.mapJourneyZoomOut, 0, 30)) g_dirty = true;
+			Check("No loading screen (experimental)", &d.mapJourneySeamless,
+				"The destination loads behind the map. Not used when mounted or going into or out of a walled city.");
 			ImGuiMCP::EndDisabled();
 			ImGuiMCP::EndDisabled();
 			if (skyAbove) ImGuiMCP::TextDisabled("Not available with Sky Above, which shows its own flight.");

@@ -1,3 +1,23 @@
+## 0.7.0 — fixes from the first 0.6.0 test
+
+Not yet tested in game.
+
+- **Loading screen still shown on 1.6.1170:** the terrain patch used the 1.7 offset, was refused, and switched the feature off. The offset now follows the game version.
+- **Marker icons missing:** the mod no longer places them itself. The map's own pan control gets a light push so the game redraws them.
+- **No zoom:** the game overwrites a camera height set directly. The mod now works the mouse wheel control: all the way in, then `iMapJourneyZoomOut` notches back. Replaces `fMapJourneyViewWidth`.
+- **Arrival:** fade to black over the map, enemies placed while black, fade in at the destination.
+- The log says why a trip used the loading screen, and summarises each journey.
+
+## 0.6.0 — map journey: fixed zoom, road ahead, no loading screen
+
+Not yet tested in game.
+
+- **Marker icons now move with the map.** The game is asked to update them after each camera step; if the icons still stay put, the mod places them itself.
+- **Fixed, closer zoom** during the journey (`fMapJourneyViewWidth`), measured on screen so it works with any map mod.
+- **The road ahead is drawn** instead of a trail behind, and disappears as it is walked. It continues to the destination even when an ambush stops you earlier.
+- **No loading screen** (`bMapJourneySeamless`, experimental): the destination loads behind the unpaused map. Falls back to the ordinary loading screen where it cannot work.
+- Flat paper maps: the line and marker are drawn on the map sheet, not at terrain height.
+
 ## 0.5.0 — animated map journey, no passive wildlife
 
 ### Added

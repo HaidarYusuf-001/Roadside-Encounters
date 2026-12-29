@@ -239,6 +239,8 @@ bool Settings::LoadFromIni()
 	flag("Features", "bMapJourney", s.mapJourney);
 	real("Features", "fMapJourneyMinSeconds", s.mapJourneyMinSeconds, 2.0f, 60.0f);
 	real("Features", "fMapJourneyMaxSeconds", s.mapJourneyMaxSeconds, s.mapJourneyMinSeconds, 60.0f);
+	flag("Features", "bMapJourneySeamless", s.mapJourneySeamless);
+	whole("Features", "iMapJourneyZoomOut", s.mapJourneyZoomOut, 0, 30);
 
 	flag("Pool", "bAllowHumans", s.allowHumans);
 	flag("Pool", "bAllowAnimals", s.allowAnimals);
@@ -321,9 +323,11 @@ void Settings::Save() const
 	Line(o, "fUnitsPerGameHour", Num(unitsPerGameHour), "smaller = trips take longer");
 	Line(o, "bInvulnerable", B(invulnerable), "player and followers are immune right after an encounter arrival");
 	Line(o, "fInvulnerableSeconds", Num(invulnerableSeconds));
-	Line(o, "bMapJourney", B(mapJourney), "animate the trip on the world map before loading (not with Sky Above)");
+	Line(o, "bMapJourney", B(mapJourney), "animate the trip on the world map (not with Sky Above)");
 	Line(o, "fMapJourneyMinSeconds", Num(mapJourneyMinSeconds), "short trips");
 	Line(o, "fMapJourneyMaxSeconds", Num(mapJourneyMaxSeconds), "the longest trips");
+	Line(o, "bMapJourneySeamless", B(mapJourneySeamless), "load the destination behind the map instead of a loading screen (experimental)");
+	Line(o, "iMapJourneyZoomOut", std::to_string(mapJourneyZoomOut), "zoom during the journey: mouse wheel notches back from the closest view");
 
 	o += "\n[Pool]\n";
 	o += "; Enemies are the hostile actors that the active plugins place around the encounter point.\n";

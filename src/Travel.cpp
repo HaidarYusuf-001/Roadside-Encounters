@@ -1,6 +1,7 @@
 #include "Travel.h"
 
 #include "MapJourney.h"
+#include "Seamless.h"
 
 #include <RE/F/FastTravelConfirmCallback.h>
 #include <RE/M/MapMenu.h>
@@ -47,6 +48,8 @@ namespace Travel
 			std::string                      place;          // for the on-screen message
 			float                            startHours{ 0.0f };
 			float                            travelHours{ -1.0f };  // < 0: leave the clock to the game
+			float                            roadHours{ 0.0f };     // used when we do the travel ourselves
+			bool                             seamless{ false };
 		};
 
 		std::recursive_mutex g_lock;  // the script native may run off the main thread
@@ -280,11 +283,15 @@ namespace Travel
 		void Show(const fta::Route& a_route, std::size_t a_last, const RE::NiPoint3* a_end)
 		{
 			g_shown.path.clear();
-			for (std::size_t i = 0; i <= a_last && i < a_route.points.size(); ++i) {
-				const auto& p = a_route.points[i].pos;
+			auto add = [&](std::size_t a_index) {
+				const auto& p = a_route.points[a_index].pos;
 				g_shown.path.push_back({ p.x, p.y, p.z });
-			}
+			};
+			for (std::size_t i = 0; i <= a_last && i < a_route.points.size(); ++i) add(i);
 			if (a_end) g_shown.path.push_back(*a_end);
+			g_shown.stop = g_shown.path.empty() ? 0 : g_shown.path.size() - 1;
+			// The rest of the road stays drawn, so an ambush is not given away by where the line ends.
+			for (std::size_t i = a_last + 1; i < a_route.points.size(); ++i) add(i);
 		}
 
 		void Evaluate(RE::TESObjectREFR* a_marker, const char* a_source)
@@ -555,11 +562,28 @@ namespace Travel
 			logger::info("Travel took {:.1f} h (clock adjusted by {:+.1f} h).", g_trip.travelHours, delta);
 		}
 
+		// The engine did not travel, so report the arrival to scripts and other mods ourselves.
+		void SendTravelEnd(float a_hours)
+		{
+			auto* holder = RE::ScriptEventSourceHolder::GetSingleton();
+			auto* vm = RE::SkyrimVM::GetSingleton();
+			auto* source = holder ? holder->AsTESFastTravelEndEventSource() : nullptr;
+			auto* scripts = vm ? vm->AsTESFastTravelEndEventSink() : nullptr;
+			if (!source || !scripts) return;
+			// The accessor is only trusted if the script system really listens to this source.
+			const bool known = std::find(source->sinks.begin(), source->sinks.end(), scripts) != source->sinks.end() ||
+				std::find(source->pendingRegisters.begin(), source->pendingRegisters.end(), scripts) != source->pendingRegisters.end();
+			if (!known) return;
+			RE::TESFastTravelEndEvent event{ a_hours, 0 };
+			source->SendEvent(&event);
+		}
+
 		void RunArrival(RE::PlayerCharacter* a_player)
 		{
 			RestoreLanding("arrived");  // only now: a travel camera may aim at it until it lands
 			g_decidedAt = Clock::now();
 			ApplyClock();
+			if (g_trip.seamless) SendTravelEnd(std::max(0.0f, g_trip.travelHours));
 			if (!g_trip.encounter.enemies.empty()) {
 				Encounter::BeginImmunity(a_player);
 				const int spawned = Encounter::Spawn(a_player, g_trip.encounter);
@@ -568,6 +592,20 @@ namespace Travel
 			}
 			g_trip = Trip{};
 			SetState(State::Idle);
+		}
+
+		// The map journey moved the player itself and has just closed the map.
+		void SeamlessArrived(bool a_loaded)
+		{
+			const std::scoped_lock l{ g_lock };
+			if (g_state != State::Travelling) return;
+			g_trip.seamless = true;
+			// The engine's travel would have passed the time; without it we do.
+			if (g_trip.travelHours < 0.0f) g_trip.travelHours = g_trip.roadHours;
+			Arrive("behind the map");
+			// The area is there: place the enemies now, so that they are waiting when the screen clears.
+			auto* player = RE::PlayerCharacter::GetSingleton();
+			if (a_loaded && player) RunArrival(player);
 		}
 
 		// ------------------------------------------------------------------ engine entry points
@@ -588,9 +626,21 @@ namespace Travel
 			// Sky Above flies the trip itself; the two animations cannot both run.
 			if (!settings.mapJourney || g_skyAbove || g_shown.path.size() < 2) return std::nullopt;
 			float length = 0.0f;
-			for (std::size_t i = 1; i < g_shown.path.size(); ++i) length += g_shown.path[i].GetDistance(g_shown.path[i - 1]);
+			for (std::size_t i = 1; i <= g_shown.stop && i < g_shown.path.size(); ++i) length += g_shown.path[i].GetDistance(g_shown.path[i - 1]);
 			const float share = std::clamp((length - 20000.0f) / 280000.0f, 0.0f, 1.0f);
 			g_shown.seconds = settings.mapJourneyMinSeconds + (settings.mapJourneyMaxSeconds - settings.mapJourneyMinSeconds) * share;
+			g_shown.zoomOut = settings.mapJourneyZoomOut;
+			const bool  wanted = settings.mapJourneySeamless && g_state == State::Travelling && g_trip.marker == marker->GetFormID();
+			const char* refusal = wanted ? Seamless::Refusal(g_trip.landing.get()) : nullptr;
+			if (refusal) logger::info("This trip uses the loading screen: {}.", refusal);
+			if (wanted && !refusal) {
+				float travelled = 0.0f;
+				for (std::size_t i = 1; i <= g_shown.stop && i < g_shown.path.size(); ++i) travelled += g_shown.path[i].GetDistance(g_shown.path[i - 1]);
+				g_trip.roadHours = travelled / std::max(1.0f, settings.unitsPerGameHour);
+				g_shown.seamless = true;
+				g_shown.landing = g_trip.landing->CreateRefHandle();
+				g_shown.arrived = SeamlessArrived;
+			}
 			return std::exchange(g_shown, {});
 		}
 
@@ -642,10 +692,12 @@ namespace Travel
 			const bool  loading = ui && ui->IsMenuOpen(RE::LoadingMenu::MENU_NAME);
 			const auto* cell = a_player->GetParentCell();
 			// Something else closed the map before the marker arrived: that trip is not happening.
-			if (MapJourney::Active() && ui && !ui->IsMenuOpen(RE::MapMenu::MENU_NAME)) {
+			if (MapJourney::Active() && ui && !ui->IsMenuOpen(RE::MapMenu::MENU_NAME) && !MapJourney::Interrupted()) {
 				MapJourney::Discard();
 				Cancel("the map was closed during the travel animation");
 			}
+			// While the journey runs the player may already be at the destination; the arrival waits for it.
+			if (MapJourney::Active()) return;
 			if (g_state == State::Idle && !loading && cell && !cell->IsInteriorCell()) {
 				if (auto* world = a_player->GetWorldspace()) {
 					g_lastExteriorWorld = world->GetFormID();
@@ -779,6 +831,7 @@ namespace Travel
 			InstallConfirmHook();
 			InstallScriptHook();
 			MapJourney::Install();
+			Seamless::Install();
 		}
 
 		class PositionSink final : public RE::BSTEventSink<RE::PositionPlayerEvent>
