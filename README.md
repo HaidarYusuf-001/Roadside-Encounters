@@ -1,4 +1,4 @@
-# Roadside Encounters 0.7.0
+# Roadside Encounters 0.8.0
 
 An SKSE plugin for Skyrim SE/AE: fast travel (map click or carriage) can be interrupted by enemies on the road.
 
@@ -11,7 +11,7 @@ An SKSE plugin for Skyrim SE/AE: fast travel (map click or carriage) can be inte
 
 Otherwise, fast travel behaves as usual.
 
-**Animated journey (optional, off by default).** After you confirm map travel, the map stays open, zoomed to a fixed level (the mod scrolls all the way in, then `iMapJourneyZoomOut` notches back out). A marker walks the road with the camera following; the road ahead is drawn and disappears as it is walked. It takes 5 to 15 seconds. Press Esc, Tab, E, Enter, Space, click, A or B to skip. Map travel only, not available with Sky Above. **The behaviour changed in 0.7.0 has not been tested in game.**
+**Animated journey (optional, off by default).** After you confirm map travel, the map stays open, zooming smoothly to a fixed level (`fMapJourneyViewWidth`). The map marker icons are hidden during the journey. A marker walks the road with the camera following; the road ahead is drawn and disappears as it is walked. It takes 5 to 15 seconds. Press Esc, Tab, E, Enter, Space, click, A or B to skip. Map travel only, not available with Sky Above. **The behaviour changed in 0.8.0 has not been tested in game.**
 
 **No loading screen (experimental, on within the journey).** The game is unpaused behind the map and you are moved to the destination at the start of the animation, so the area loads while you watch. If the animation ends first, the marker waits until the area is ready; after 25 seconds the game's ordinary move (with a loading screen) is used. Enemies are placed while the screen is still black, then it fades in. It needs Skyrim 1.6.1130 or newer (1.6 and 1.7), or Skyrim Souls RE. The ordinary loading screen is still used when you are mounted, indoors, or travelling into or out of a walled city or another worldspace. Set `bMapJourneySeamless = false` to switch it off.
 
@@ -83,7 +83,7 @@ If something goes wrong, turn on *Trace travel events* and *Detailed log*, repea
 | Dragons | off |
 | Giants | off |
 | Passive wildlife (fish, mudcrabs, horkers, mammoths, foxes, deer, livestock...) | never spawned |
-| Animated journey on the map | off; 5 to 15 seconds, zoom 3 notches out from closest, no loading screen |
+| Animated journey on the map | off; 5 to 15 seconds, 25,000 units across the screen, no loading screen |
 
 ## Details
 

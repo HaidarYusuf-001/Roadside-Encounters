@@ -240,7 +240,7 @@ bool Settings::LoadFromIni()
 	real("Features", "fMapJourneyMinSeconds", s.mapJourneyMinSeconds, 2.0f, 60.0f);
 	real("Features", "fMapJourneyMaxSeconds", s.mapJourneyMaxSeconds, s.mapJourneyMinSeconds, 60.0f);
 	flag("Features", "bMapJourneySeamless", s.mapJourneySeamless);
-	whole("Features", "iMapJourneyZoomOut", s.mapJourneyZoomOut, 0, 30);
+	real("Features", "fMapJourneyViewWidth", s.mapJourneyViewWidth, 5000.0f, 250000.0f);
 
 	flag("Pool", "bAllowHumans", s.allowHumans);
 	flag("Pool", "bAllowAnimals", s.allowAnimals);
@@ -327,7 +327,7 @@ void Settings::Save() const
 	Line(o, "fMapJourneyMinSeconds", Num(mapJourneyMinSeconds), "short trips");
 	Line(o, "fMapJourneyMaxSeconds", Num(mapJourneyMaxSeconds), "the longest trips");
 	Line(o, "bMapJourneySeamless", B(mapJourneySeamless), "load the destination behind the map instead of a loading screen (experimental)");
-	Line(o, "iMapJourneyZoomOut", std::to_string(mapJourneyZoomOut), "zoom during the journey: mouse wheel notches back from the closest view");
+	Line(o, "fMapJourneyViewWidth", Num(mapJourneyViewWidth), "zoom during the journey: game units across the screen, smaller is closer");
 
 	o += "\n[Pool]\n";
 	o += "; Enemies are the hostile actors that the active plugins place around the encounter point.\n";

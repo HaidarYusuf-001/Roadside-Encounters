@@ -1,3 +1,11 @@
+## 0.8.0 — hidden icons, smooth zoom
+
+Not yet tested in game.
+
+- **Marker icons are hidden** during the journey; the game would not redraw them for a camera moved by a plugin.
+- **Smooth zoom** to a fixed view width (`fMapJourneyViewWidth`, replaces `iMapJourneyZoomOut`).
+- **Crash on the third trip** (inside the NVIDIA driver, with video memory nearly full): as a precaution, areas left behind are now freed, as a loading screen would. The cause is not confirmed.
+
 ## 0.7.0 — fixes from the first 0.6.0 test
 
 Not yet tested in game.

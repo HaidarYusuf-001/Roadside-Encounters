@@ -20,7 +20,7 @@ namespace MapJourney
 		constexpr float       kLoadLimit = 25.0f;      // seconds to wait for the area before giving up
 		constexpr float       kFade = 0.5f;            // to black, over the map
 		constexpr float       kBlack = 0.4f;           // stays black while the game takes over
-		constexpr float       kNotchEvery = 0.08f;     // between wheel notches
+		constexpr float       kZoomSpeed = 9.0f;       // wheel notches per second at most
 
 		struct Journey
 		{
@@ -32,19 +32,16 @@ namespace MapJourney
 			Plan                                               plan;
 			std::vector<float>                                 along;     // distance along plan.path, per point
 			float                                              surface{ 0.0f };  // height of a flat map sheet, 0 for a 3D map
-			// fixed zoom: wheel in until the camera stops, then a set number of notches back out
-			Clock::time_point                                  lastNotch{};
-			Clock::time_point                                  lastDrop{};
-			float                                              startHeight{ 0.0f };
-			float                                              lowest{ 0.0f };
-			int                                                notchesIn{ 0 };
-			int                                                notchesOut{ 0 };
-			bool                                               zoomedIn{ false };
-			// marker icons
-			std::optional<RE::NiPoint3>                        lastHead;
-			bool                                               flip{ false };
-			double                                             signature{ 0.0 };
-			int                                                iconChanges{ 0 };
+			// smooth zoom to a fixed view width
+			float                                              zoomStep{ 0.0f };   // what one wheel notch writes to the camera
+			float                                              zoomRate{ 0.0f };   // notches per second, + is in
+			float                                              zoomSign{ 1.0f };
+			float                                              firstWidth{ 0.0f };
+			float                                              width{ 0.0f };
+			float                                              markWidth{ 0.0f };  // width at the last progress check
+			Clock::time_point                                  markTime{};
+			bool                                               zoomProbed{ false };
+			bool                                               zoomDone{ false };
 			// the end of a journey without a loading screen
 			std::optional<Clock::time_point>                   fading;
 			std::optional<Clock::time_point>                   closing;
@@ -254,72 +251,85 @@ namespace MapJourney
 			}
 		}
 
-		// ------------------------------------------------------------------ the game's own controls
-		void Zoom(Journey& a_journey, RE::MapMenu* a_map, float a_height)
+		// ------------------------------------------------------------------ zoom and marker icons
+		// Game units across the screen around a point, as the camera shows it now.
+		std::optional<float> ViewWidth(RE::NiCamera& a_lens, const RE::NiPoint3& a_point, float a_aspect)
+		{
+			constexpr float kProbe = 500.0f;
+			const auto      here = Project(a_lens, a_point);
+			const auto east = Project(a_lens, a_point + RE::NiPoint3{ kProbe, 0.0f, 0.0f });
+			const auto north = Project(a_lens, a_point + RE::NiPoint3{ 0.0f, kProbe, 0.0f });
+			if (!here || !east || !north) return std::nullopt;
+			// East and north on screen, in screen widths; the longer one is the least foreshortened.
+			const float across = std::max(std::hypot(east->x - here->x, (east->y - here->y) / a_aspect),
+				std::hypot(north->x - here->x, (north->y - here->y) / a_aspect));
+			return across > 1e-7f ? std::optional<float>(kProbe / across) : std::nullopt;
+		}
+
+		// Eases the zoom towards the wanted width. The mouse wheel is the map's own control for it; to get a
+		// smooth motion, one notch is spread over many frames.
+		void Zoom(Journey& a_journey, RE::MapMenu* a_map, RE::MapCamera& a_camera, float a_width, float a_delta)
 		{
 			const auto now = Clock::now();
-			if (a_journey.startHeight == 0.0f) {
-				a_journey.startHeight = a_journey.lowest = a_height;
-				a_journey.lastDrop = now;
+			a_journey.width = a_width;
+			if (a_journey.firstWidth == 0.0f) {
+				a_journey.firstWidth = a_journey.markWidth = a_width;
+				a_journey.markTime = now;
 			}
-			if (a_height < a_journey.lowest - 20.0f) {
-				a_journey.lowest = a_height;
-				a_journey.lastDrop = now;
+			if (a_journey.zoomDone) return;
+
+			if (!a_journey.zoomProbed) {
+				// Learn what a notch writes, then take it back.
+				a_journey.zoomProbed = true;
+				const float before = a_camera.zoomInput;
+				MapControls::Zoom(a_map, true);
+				a_journey.zoomStep = a_camera.zoomInput - before;
+				if (std::isfinite(a_journey.zoomStep) && a_journey.zoomStep != 0.0f) a_camera.zoomInput = before;
+				else a_journey.zoomStep = 0.0f;
+				logger::info("Map journey: one wheel notch writes {:.4f}; view is {:.0f} units wide, wanted {:.0f}.", a_journey.zoomStep, a_width, a_journey.plan.viewWidth);
+				return;
 			}
-			if (Seconds(now - a_journey.lastNotch) < kNotchEvery) return;
-			a_journey.lastNotch = now;
-			if (!a_journey.zoomedIn) {
-				// The closest view depends on the map mod; it is reached when the camera stops coming down.
-				if ((Seconds(now - a_journey.lastDrop) > 0.4f && a_journey.notchesIn >= 6) || a_journey.notchesIn >= 60) {
-					a_journey.zoomedIn = true;
-				} else {
-					MapControls::Zoom(a_map, true);
-					++a_journey.notchesIn;
+
+			const float error = std::log(a_width / a_journey.plan.viewWidth);  // + means zoom in
+			if (std::abs(error) < 0.04f) {
+				a_journey.zoomDone = true;
+				return;
+			}
+			const float wanted = std::clamp(error * 10.0f, -kZoomSpeed, kZoomSpeed);
+			a_journey.zoomRate += std::clamp(wanted - a_journey.zoomRate, -25.0f * a_delta, 25.0f * a_delta);
+
+			if (Seconds(now - a_journey.markTime) > 0.6f) {
+				const float change = std::log(a_width / a_journey.markWidth);
+				if (std::abs(change) < 0.005f) {
+					a_journey.zoomDone = true;  // the map (mod) does not zoom any further
+					return;
 				}
-			} else if (a_journey.notchesOut < a_journey.plan.zoomOut) {
-				MapControls::Zoom(a_map, false);
-				++a_journey.notchesOut;
+				// Zooming in must make the view narrower; if it went the other way, the sign is reversed.
+				if ((change > 0.02f && a_journey.zoomRate > 0.0f) || (change < -0.02f && a_journey.zoomRate < 0.0f)) a_journey.zoomSign = -a_journey.zoomSign;
+				a_journey.markWidth = a_width;
+				a_journey.markTime = now;
+			}
+
+			const float notches = a_journey.zoomRate * a_journey.zoomSign * a_delta;
+			if (a_journey.zoomStep != 0.0f) {
+				const float limit = std::abs(a_journey.zoomStep) * 2.0f;
+				a_camera.zoomInput = std::clamp(a_camera.zoomInput + a_journey.zoomStep * notches, -limit, limit);
+			} else if (notches != 0.0f) {
+				MapControls::Zoom(a_map, notches > 0.0f, std::abs(notches));
 			}
 		}
 
-		// The game redraws the marker icons when its own controls move the camera. The camera is put where
-		// it belongs directly; this gives the pan control a light push so that the game notices.
-		void Nudge(Journey& a_journey, RE::MapMenu* a_map, RE::NiCamera& a_lens, const RE::NiPoint3& a_head)
+		// The game does not redraw the marker icons for a camera moved by a plugin, so they would sit at the
+		// wrong places: they are switched off for the journey, through the data the map movie draws from.
+		void HideIcons(RE::MapMenu::RUNTIME_DATA2& a_data)
 		{
-			constexpr float kPush = 0.15f;
-			float           x = 0.0f, y = 0.0f;
-			if (a_journey.lastHead) {
-				const auto before = Project(a_lens, *a_journey.lastHead);
-				const auto after = Project(a_lens, a_head);
-				if (before && after) {
-					const float dx = after->x - before->x, dy = before->y - after->y;  // up is positive
-					if (const float length = std::hypot(dx, dy); length > 1e-5f) {
-						x = kPush * dx / length;
-						y = kPush * dy / length;
-					}
-				}
-			}
-			a_journey.lastHead = a_head;
-			if (x == 0.0f && y == 0.0f) {
-				// Standing still: push one way and back.
-				a_journey.flip = !a_journey.flip;
-				x = a_journey.flip ? kPush : -kPush;
-			}
-			MapControls::Pan(a_map, x, y);
-		}
-
-		// For the log only: how often the game actually moved the icons.
-		void CountIconChanges(Journey& a_journey, RE::MapMenu::RUNTIME_DATA2& a_data)
-		{
-			RE::GFxValue array, value;
+			RE::GFxValue array;
 			if (!a_data.mapMovie.IsObject() || !a_data.mapMovie.GetMember("MarkerData", &array) || !array.IsArray()) return;
-			double signature = 0.0;
-			for (std::uint32_t i = 1; i < array.GetArraySize(); i += 4) {
-				if (array.GetElement(i, &value) && value.IsNumber()) signature += value.GetNumber();
-			}
-			if (signature != a_journey.signature) {
-				a_journey.signature = signature;
-				++a_journey.iconChanges;
+			for (std::uint32_t i = 0; i < array.GetArraySize(); i += 4) array.SetElement(i, RE::GFxValue(false));
+			a_data.mapMovie.Invoke("RefreshMarkers", nullptr, nullptr, 0);
+			for (const char* name : { "_markerContainer", "MarkerContainer", "_markerDescriptionHolder" }) {
+				RE::GFxValue clip;
+				if (a_data.mapMovie.GetMember(name, &clip) && clip.IsDisplayObject()) clip.SetMember("_visible", RE::GFxValue(false));
 			}
 		}
 
@@ -338,10 +348,11 @@ namespace MapJourney
 		{
 			if (!g_journey) return;
 			const bool loaded = Seamless::Ready();
-			logger::info("Map journey: area {} after {:.1f} s; camera height {:.0f} -> {:.0f} ({} notches in, {} out); icons moved {} times.",
-				loaded ? "loaded" : "NOT loaded", Seamless::SecondsSinceDeparture(), g_journey->startHeight, g_journey->lowest,
-				g_journey->notchesIn, g_journey->notchesOut, g_journey->iconChanges);
+			logger::info("Map journey: area {} after {:.1f} s; view width {:.0f} -> {:.0f}.", loaded ? "loaded" : "NOT loaded",
+				Seamless::SecondsSinceDeparture(), g_journey->firstWidth, g_journey->width);
 			Seamless::Finish();
+			// The loading screen would have freed the areas left behind; without it, do that here.
+			if (auto* tes = RE::TES::GetSingleton(); tes && loaded) tes->PurgeBufferedCells();
 			FadeInFromBlack();
 			if (g_journey->plan.arrived) g_journey->plan.arrived(loaded);
 			g_journey->closing = Clock::now() + std::chrono::milliseconds(static_cast<int>(kBlack * 1000.0f));
@@ -406,12 +417,14 @@ namespace MapJourney
 			const bool over = journey.skip || time >= total || !movie;
 
 			if (journey.closing) {
+				if (data) HideIcons(*data);
 				if (movie) DrawBlack(*movie, 1.0f);
 				if (now >= *journey.closing) CloseMap();
 				return;
 			}
 			if (journey.fading) {
 				const float alpha = std::min(1.0f, Seconds(now - *journey.fading) / kFade);
+				if (data) HideIcons(*data);
 				if (movie) DrawBlack(*movie, alpha);
 				SKSE::GetTaskInterface()->AddTask([] {
 					if (g_journey) Seamless::Tick();
@@ -459,9 +472,11 @@ namespace MapJourney
 			const auto  ahead = PointAt(journey, std::min(journey.along.back(), length * eased + 1500.0f), ignored);
 
 			Follow(journey, *state, *lens, head, delta);
-			Zoom(journey, a_map, state->currentPosition.z);
-			Nudge(journey, a_map, *lens, head);
-			CountIconChanges(journey, *data);
+			const auto  frame = movie->GetVisibleFrameRect();
+			const float height = frame.bottom - frame.top;
+			const float aspect = height > 1.0f ? (frame.right - frame.left) / height : 16.0f / 9.0f;
+			if (const auto width = ViewWidth(*lens, head, aspect)) Zoom(journey, a_map, data->camera, *width, delta);
+			HideIcons(*data);
 
 			auto canvas = OpenCanvas(*movie);
 			if (!canvas) return;

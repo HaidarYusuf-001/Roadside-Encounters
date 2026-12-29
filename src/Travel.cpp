@@ -629,7 +629,7 @@ namespace Travel
 			for (std::size_t i = 1; i <= g_shown.stop && i < g_shown.path.size(); ++i) length += g_shown.path[i].GetDistance(g_shown.path[i - 1]);
 			const float share = std::clamp((length - 20000.0f) / 280000.0f, 0.0f, 1.0f);
 			g_shown.seconds = settings.mapJourneyMinSeconds + (settings.mapJourneyMaxSeconds - settings.mapJourneyMinSeconds) * share;
-			g_shown.zoomOut = settings.mapJourneyZoomOut;
+			g_shown.viewWidth = settings.mapJourneyViewWidth;
 			const bool  wanted = settings.mapJourneySeamless && g_state == State::Travelling && g_trip.marker == marker->GetFormID();
 			const char* refusal = wanted ? Seamless::Refusal(g_trip.landing.get()) : nullptr;
 			if (refusal) logger::info("This trip uses the loading screen: {}.", refusal);

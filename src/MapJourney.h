@@ -14,7 +14,7 @@ namespace MapJourney
 		RE::FormID                world{ 0 };  // worldspace the path lies in; the map must be showing it
 		bool                      encounter{ false };
 		float                     seconds{ 8.0f };
-		int                       zoomOut{ 3 };  // fixed zoom: wheel notches back from the closest view
+		float                     viewWidth{ 25000.0f };  // fixed zoom: game units across the screen
 
 		// Travel without a loading screen: where to put the player, and what to run after arriving.
 		bool                seamless{ false };

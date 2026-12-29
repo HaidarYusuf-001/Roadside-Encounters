@@ -227,7 +227,7 @@ namespace Menu
 			Slider("Animation, short trips (seconds)", &d.mapJourneyMinSeconds, 2.0f, 30.0f, "%.0f", "");
 			Slider("Animation, long trips (seconds)", &d.mapJourneyMaxSeconds, 2.0f, 60.0f, "%.0f", "");
 			if (d.mapJourneyMaxSeconds < d.mapJourneyMinSeconds) d.mapJourneyMaxSeconds = d.mapJourneyMinSeconds;
-			if (ImGuiMCP::SliderInt("Zoom: wheel steps out from closest", &d.mapJourneyZoomOut, 0, 30)) g_dirty = true;
+			Slider("Zoom (distance across the screen)", &d.mapJourneyViewWidth, 5000.0f, 150000.0f, "%.0f", "Smaller values zoom in closer.");
 			Check("No loading screen (experimental)", &d.mapJourneySeamless,
 				"The destination loads behind the map. Not used when mounted or going into or out of a walled city.");
 			ImGuiMCP::EndDisabled();

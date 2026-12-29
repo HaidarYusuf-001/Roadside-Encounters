@@ -51,7 +51,7 @@ struct Settings
 	float mapJourneyMinSeconds{ 5.0f };
 	float mapJourneyMaxSeconds{ 15.0f };
 	bool  mapJourneySeamless{ true };         // move the player behind the map instead of a loading screen
-	int   mapJourneyZoomOut{ 3 };             // zoom during the journey: wheel notches back from the closest view
+	float mapJourneyViewWidth{ 25000.0f };    // zoom during the journey: game units across the screen
 
 	// -------------------------------------------------------------------- [Pool]
 	bool  allowHumans{ true };
