@@ -30,8 +30,15 @@ namespace Convoy
 	// What stands around the player when the carriage is hired. Empty if no cart is found.
 	[[nodiscard]] Crew Capture(RE::PlayerCharacter* a_player);
 
-	// Puts the copies on the road; the guards among them attack a_enemies.
-	void Place(const Crew& a_crew, const RE::NiPoint3& a_position, float a_heading, const std::vector<RE::ObjectRefHandle>& a_enemies);
+	struct Spot
+	{
+		RE::NiPoint3 pos{};
+		float        heading{ 0.0f };
+	};
+
+	// Puts the copies on the road, at the first of a_spots (best first) where nothing is in the way; the
+	// guards among them attack a_enemies.
+	void Place(const Crew& a_crew, const std::vector<Spot>& a_spots, const std::vector<RE::ObjectRefHandle>& a_enemies);
 
 	// Every frame on the main thread.
 	void Tick(RE::PlayerCharacter* a_player);

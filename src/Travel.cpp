@@ -37,6 +37,7 @@ namespace Travel
 			RE::NiPointer<RE::TESObjectREFR> landing;        // the reference that decides where the player lands
 			RE::NiPoint3                     originalPos{};  // of the landing reference
 			RE::NiPoint3                     originalAngle{};
+			RE::FormID                       originalWorld{ 0 };  // differs from the trip's for a walled city
 			RE::NiPointer<RE::TESObjectREFR> alsoMoved;      // moved along with it, for mods that aim elsewhere
 			RE::NiPoint3                     alsoPos{};
 			RE::NiPoint3                     alsoAngle{};
@@ -52,8 +53,7 @@ namespace Travel
 			float                            roadHours{ 0.0f };     // used when we do the travel ourselves
 			bool                             seamless{ false };
 			Convoy::Crew                     crew;           // carriage travel: what to leave at the ambush
-			RE::NiPoint3                     cartPos{};      // on the road, a little short of the ambush
-			float                            cartHeading{ 0.0f };
+			std::vector<Convoy::Spot>        cartSpots;      // on the road, a little short of the ambush
 		};
 		RE::FormID g_passThrough{ 0 };  // our own repeat of a held Game.FastTravel
 
@@ -80,8 +80,26 @@ namespace Travel
 			RE::FormID   ref{ 0 };
 			RE::NiPoint3 pos{};
 			RE::NiPoint3 angle{};
+			RE::FormID   world{ 0 };
 		};
 		std::vector<MovedRef> g_restoreAfterLoad;
+
+		// Moves a reference, into another worldspace if need be (the landing of a walled city onto the road outside).
+		void Relocate(RE::TESObjectREFR& a_ref, RE::FormID a_world, const RE::NiPoint3& a_pos, const RE::NiPoint3& a_angle)
+		{
+			auto*       world = a_world ? RE::TESForm::LookupByID<RE::TESWorldSpace>(a_world) : nullptr;
+			const auto* current = a_ref.GetWorldspace();
+			if (world && current != world) {
+				// The game's own move; CommonLib keeps it private.
+				using Move = void(RE::TESObjectREFR*, const RE::ObjectRefHandle&, RE::TESObjectCELL*, RE::TESWorldSpace*, const RE::NiPoint3&,
+					const RE::NiPoint3&);
+				static REL::Relocation<Move*> move{ RELOCATION_ID(56227, 56626) };
+				move(&a_ref, RE::ObjectRefHandle{}, nullptr, world, a_pos, a_angle);
+			} else {
+				a_ref.SetPosition(a_pos);
+				a_ref.SetAngle(a_angle);
+			}
+		}
 
 		std::mutex  g_statusLock;
 		std::string g_lastPlan{ "No trip yet." };
@@ -175,8 +193,7 @@ namespace Travel
 		void RestoreLanding(const char* a_reason)
 		{
 			if (g_trip.redirected && g_trip.landing) {
-				g_trip.landing->SetPosition(g_trip.originalPos);
-				g_trip.landing->SetAngle(g_trip.originalAngle);
+				Relocate(*g_trip.landing, g_trip.originalWorld, g_trip.originalPos, g_trip.originalAngle);
 				logger::info("Landing reference {:08X} put back ({}).", g_trip.landing->GetFormID(), a_reason);
 			}
 			if (g_trip.redirected && g_trip.alsoMoved) {
@@ -220,6 +237,27 @@ namespace Travel
 				if (a_world == a_parent) return true;
 			}
 			return false;
+		}
+
+		// Where the gates of a walled city come out on the map around it: the one nearest to where fast travel
+		// lands inside. A trip into the city is a trip along the road to that gate.
+		std::optional<RE::NiPoint3> CityGate(RE::TESWorldSpace* a_city, const RE::NiPoint3& a_near)
+		{
+			auto* outside = a_city ? a_city->parentWorld : nullptr;
+			if (!outside || !a_city->persistentCell) return std::nullopt;
+			std::optional<RE::NiPoint3> best;
+			a_city->persistentCell->ForEachReference([&](RE::TESObjectREFR* a_ref) {
+				if (a_ref && !a_ref->IsDisabled()) {
+					const auto* teleport = a_ref->extraList.GetByType<RE::ExtraTeleport>();
+					if (teleport && teleport->teleportData) {
+						const auto other = teleport->teleportData->linkedDoor.get();
+						const auto at = teleport->teleportData->position;
+						if (other && other->GetWorldspace() == outside && (!best || Dist2D(at, a_near) < Dist2D(*best, a_near))) best = at;
+					}
+				}
+				return RE::BSContainer::ForEachResult::kContinue;
+			});
+			return best;
 		}
 
 		// Walled cities are worldspaces of their own, so a trip out of one has no road to follow from where
@@ -329,7 +367,17 @@ namespace Travel
 				origin = g_lastExteriorPos;
 			}
 			auto*       world = landing->GetWorldspace();
-			const auto  destination = landing->GetPosition();
+			auto        destination = landing->GetPosition();
+			auto*       cityWorld = world;
+			const auto  inCity = destination;
+			// Into a walled city from somewhere else: plan the road to its gate.
+			if (world && world != here) {
+				if (const auto gate = CityGate(world, destination)) {
+					destination = *gate;
+					world = world->parentWorld;
+					logger::info("The destination is inside a city; the road leads to its gate at ({:.0f}, {:.0f}).", destination.x, destination.y);
+				}
+			}
 			std::string from;
 			bool        connected = here && world && here == world;
 			if (here && world && !connected) {
@@ -376,6 +424,11 @@ namespace Travel
 			auto quiet = [&](const std::string& a_why) {
 				Report(std::format("{}: {}", a_source, a_why));
 				if (!settings.dryRun) {
+					// Without an encounter the player arrives inside the city, where the marker is.
+					if (cityWorld != world) {
+						trip.world = RootWorld(cityWorld)->GetFormID();
+						trip.expected = inCity;
+					}
 					trip.landing.reset(landing);
 					g_trip = std::move(trip);
 					SetState(State::Travelling);
@@ -478,13 +531,13 @@ namespace Travel
 			trip.landing.reset(landing);
 			trip.originalPos = landing->GetPosition();
 			trip.originalAngle = landing->GetAngle();
+			trip.originalWorld = cityWorld ? cityWorld->GetFormID() : 0;
 			trip.expected = landingPos;
 			trip.redirected = true;
-			landing->SetPosition(landingPos);
-			landing->SetAngle({ 0.0f, 0.0f, ambush->heading });
+			Relocate(*landing, world->GetFormID(), landingPos, { 0.0f, 0.0f, ambush->heading });
 			// The other reference a travel mod may aim at: the map marker itself, or for a carriage
 			// destination that is not a map marker, the linked reference Sky Above flies to.
-			RE::TESObjectREFR* other = a_marker != landing ? a_marker : nullptr;
+			RE::TESObjectREFR* other = a_marker != landing && a_marker->GetWorldspace() == world ? a_marker : nullptr;
 			if (!other && g_skyAbove) {
 				auto* linked = a_marker->GetLinkedRef(nullptr);
 				if (linked && !linked->As<RE::Actor>() && linked->GetWorldspace() == world) other = linked;
@@ -496,13 +549,15 @@ namespace Travel
 				other->SetPosition(landingPos);
 				if (other != a_marker) other->SetAngle({ 0.0f, 0.0f, ambush->heading });
 			}
-			const bool applied = Dist2D(landing->GetPosition(), landingPos) <= 8.0f;
+			const bool applied = landing->GetWorldspace() == world && Dist2D(landing->GetPosition(), landingPos) <= 8.0f;
 			// Where a carriage would pull up: back along the road, out of the fight.
-			constexpr float kCartBack = 1800.0f;
-			std::size_t     back = ambush->index;
-			while (back > 0 && ambush->along - route->points[back].along < kCartBack) --back;
-			trip.cartPos = { route->points[back].pos.x, route->points[back].pos.y, route->points[back].pos.z };
-			trip.cartHeading = std::atan2(landingPos.x - trip.cartPos.x, landingPos.y - trip.cartPos.y);
+			for (std::size_t back = ambush->index; back > 0; --back) {
+				const float distance = ambush->along - route->points[back].along;
+				if (distance < 1600.0f) continue;
+				if (distance > 3600.0f && !trip.cartSpots.empty()) break;
+				const RE::NiPoint3 pos{ route->points[back].pos.x, route->points[back].pos.y, route->points[back].pos.z };
+				trip.cartSpots.push_back({ pos, std::atan2(landingPos.x - pos.x, landingPos.y - pos.y) });
+			}
 			g_trip = std::move(trip);
 			if (!applied) {
 				Cancel("the destination could not be moved");
@@ -599,7 +654,7 @@ namespace Travel
 				Encounter::BeginImmunity(a_player);
 				const int spawned = Encounter::Spawn(a_player, g_trip.encounter);
 				Report(std::format("Encounter: {} of {} enemies appeared.", spawned, g_trip.encounter.enemies.size()));
-				Convoy::Place(g_trip.crew, g_trip.cartPos, g_trip.cartHeading, Encounter::Spawned());
+				Convoy::Place(g_trip.crew, g_trip.cartSpots, Encounter::Spawned());
 				if (spawned > 0) Hud(g_trip.place.empty() ? std::string("Encounter on the road!") : std::format("Encounter near {}!", g_trip.place));
 			}
 			g_trip = Trip{};
@@ -972,8 +1027,7 @@ namespace Travel
 		const std::scoped_lock l{ g_lock };
 		for (const auto& moved : g_restoreAfterLoad) {
 			if (auto* ref = RE::TESForm::LookupByID<RE::TESObjectREFR>(moved.ref)) {
-				ref->SetPosition(moved.pos);
-				ref->SetAngle(moved.angle);
+				Relocate(*ref, moved.world, moved.pos, moved.angle);
 				logger::info("Restored a travel destination that had been saved while moved.");
 			}
 		}
@@ -986,13 +1040,13 @@ namespace Travel
 	void Save(SKSE::SerializationInterface* a_intfc)
 	{
 		const std::scoped_lock l{ g_lock };
-		auto save = [&](const RE::TESObjectREFR* a_ref, const RE::NiPoint3& a_pos, const RE::NiPoint3& a_angle) {
-			if (!g_trip.redirected || !a_ref || !a_intfc->OpenRecord(kRedirectRecord, 1)) return;
-			const MovedRef moved{ a_ref->GetFormID(), a_pos, a_angle };
+		auto save = [&](const RE::TESObjectREFR* a_ref, const RE::NiPoint3& a_pos, const RE::NiPoint3& a_angle, RE::FormID a_world) {
+			if (!g_trip.redirected || !a_ref || !a_intfc->OpenRecord(kRedirectRecord, 2)) return;
+			const MovedRef moved{ a_ref->GetFormID(), a_pos, a_angle, a_world };
 			a_intfc->WriteRecordData(moved);
 		};
-		save(g_trip.landing.get(), g_trip.originalPos, g_trip.originalAngle);
-		save(g_trip.alsoMoved.get(), g_trip.alsoPos, g_trip.alsoAngle);
+		save(g_trip.landing.get(), g_trip.originalPos, g_trip.originalAngle, g_trip.originalWorld);
+		save(g_trip.alsoMoved.get(), g_trip.alsoPos, g_trip.alsoAngle, 0);
 		Encounter::Save(a_intfc);
 		Convoy::Save(a_intfc);
 	}
@@ -1004,7 +1058,10 @@ namespace Travel
 		while (a_intfc->GetNextRecordInfo(type, version, length)) {
 			if (type == kRedirectRecord) {
 				MovedRef moved;
-				if (a_intfc->ReadRecordData(moved) == sizeof(moved)) {
+				// Version 1 had no worldspace at the end.
+				const std::uint32_t size = version >= 2 ? sizeof(moved) : sizeof(moved) - sizeof(moved.world);
+				if (length >= size && a_intfc->ReadRecordData(&moved, size) == size) {
+					if (RE::FormID world = 0; moved.world && a_intfc->ResolveFormID(moved.world, world)) moved.world = world;
 					if (RE::FormID resolved = 0; a_intfc->ResolveFormID(moved.ref, resolved)) {
 						moved.ref = resolved;
 						g_restoreAfterLoad.push_back(moved);

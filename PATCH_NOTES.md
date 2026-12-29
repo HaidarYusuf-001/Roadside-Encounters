@@ -1,3 +1,14 @@
+## 0.9.1 — walled cities, carriage fixes, new travellers
+
+Not yet tested in game.
+
+- **No encounters on trips to walled cities:** the road is now planned to the city's gate. On an ambush the landing spot is moved out onto the road, and put back on arrival.
+- **Arriving seated in mid air** after a carriage trip: a seated player is stood up before being moved.
+- **Carriage copies:** placed where the ground is level and nothing is in the way. They cannot be activated, and a carriage mod's driver is no longer copied.
+- **Marker icons** are no longer hidden when the check against the game's drawing is inconclusive; they are then placed by the mod's own projection.
+- **Traveller** turns smoothly. Goblin, wolf and fox are replaced by a hooded traveller on a stand and a spectacle helm.
+- **Road colour** can be changed (`iMapJourneyPathColor`, or the colour picker in the menu).
+
 ## 0.9.0 — map journey fixes, carriages, road styles and travellers
 
 Not yet tested in game.

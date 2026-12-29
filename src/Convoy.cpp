@@ -84,6 +84,38 @@ namespace Convoy
 		}
 	}
 
+	namespace
+	{
+		// The number of things that would be in the way of a cart standing at a_spot: solid-looking objects
+		// whose bounds reach its footprint between knee height and head height, and ground that is not level.
+		int Blockers(RE::TES& a_tes, const Spot& a_spot, const std::vector<RE::TESObjectREFR*>& a_objects)
+		{
+			float centre = 0.0f;
+			if (!a_tes.GetLandHeight(a_spot.pos, centre)) return 1000;
+			const auto* cell = a_tes.GetCell(a_spot.pos);
+			if (!cell || !cell->IsAttached()) return 1000;
+			int         count = 0;
+			const float s = std::sin(a_spot.heading), c = std::cos(a_spot.heading);
+			for (const auto& [side, ahead] : { std::pair{ 180.0f, 0.0f }, std::pair{ -180.0f, 0.0f }, std::pair{ 0.0f, 320.0f }, std::pair{ 0.0f, -320.0f } }) {
+				const RE::NiPoint3 at{ a_spot.pos.x + side * c + ahead * s, a_spot.pos.y - side * s + ahead * c, a_spot.pos.z };
+				float              land = 0.0f;
+				if (!a_tes.GetLandHeight(at, land) || std::fabs(land - centre) > 80.0f) ++count;
+			}
+			for (auto* object : a_objects) {
+				const auto* base = object->GetBaseObject();
+				const auto& bounds = base->boundData;
+				const float scale = object->GetScale();
+				const float reach = scale * static_cast<float>(std::max({ std::abs(bounds.boundMin.x), std::abs(bounds.boundMin.y),
+															 std::abs(bounds.boundMax.x), std::abs(bounds.boundMax.y) }));
+				const auto  pos = object->GetPosition();
+				const float top = pos.z + scale * static_cast<float>(bounds.boundMax.z);
+				const float bottom = pos.z + scale * static_cast<float>(bounds.boundMin.z);
+				if (std::hypot(pos.x - a_spot.pos.x, pos.y - a_spot.pos.y) < reach * 0.8f + 260.0f && top > centre + 50.0f && bottom < centre + 250.0f) ++count;
+			}
+			return count;
+		}
+	}
+
 	Crew Capture(RE::PlayerCharacter* a_player)
 	{
 		Crew  crew;
@@ -128,10 +160,14 @@ namespace Convoy
 			std::optional<Item::Kind> kind;
 			if (IsHorse(*actor)) {
 				if (!horse && distance <= 600.0f) kind = Item::Kind::kHorse, horse = true;
+			} else if (guards < 4 && ((FromCarriageMod(base) && Lower(actor->GetName()).find("guard") != std::string::npos && distance <= 1500.0f) ||
+										 (actor->IsGuard() && distance <= 350.0f))) {
+				kind = Item::Kind::kGuard, ++guards;
+			} else if (FromCarriageMod(base)) {
+				// A second copy of a carriage mod's driver can confuse its scripts and cannot be hired anyway.
+				continue;
 			} else if (!driver && distance <= 350.0f) {
 				kind = Item::Kind::kDriver, driver = true;
-			} else if (guards < 4 && ((FromCarriageMod(base) && distance <= 1500.0f) || (actor->IsGuard() && distance <= 350.0f))) {
-				kind = Item::Kind::kGuard, ++guards;
 			}
 			if (!kind) continue;
 			crew.items.push_back(Describe(*kind, *actor, *base, *main));
@@ -143,13 +179,36 @@ namespace Convoy
 		return crew;
 	}
 
-	void Place(const Crew& a_crew, const RE::NiPoint3& a_position, float a_heading, const std::vector<RE::ObjectRefHandle>& a_enemies)
+	void Place(const Crew& a_crew, const std::vector<Spot>& a_spots, const std::vector<RE::ObjectRefHandle>& a_enemies)
 	{
 		auto* tes = RE::TES::GetSingleton();
 		auto* data = RE::TESDataHandler::GetSingleton();
 		auto* player = RE::PlayerCharacter::GetSingleton();
 		auto* world = player ? player->GetWorldspace() : nullptr;
-		if (a_crew.items.empty() || !tes || !data || !world) return;
+		if (a_crew.items.empty() || a_spots.empty() || !tes || !data || !world) return;
+
+		std::vector<RE::TESObjectREFR*> objects;
+		tes->ForEachReferenceInRange(player, 5000.0f, [&](RE::TESObjectREFR* a_ref) {
+			const auto* base = a_ref && !a_ref->IsDisabled() && !a_ref->IsDeleted() ? a_ref->GetBaseObject() : nullptr;
+			if (base && (base->Is(RE::FormType::Static) || base->Is(RE::FormType::MovableStatic) || base->Is(RE::FormType::Tree) ||
+							base->Is(RE::FormType::Furniture) || base->Is(RE::FormType::Container) || base->Is(RE::FormType::Activator))) {
+				objects.push_back(a_ref);
+			}
+			return RE::BSContainer::ForEachResult::kContinue;
+		});
+		Spot spot = a_spots.front();
+		int  fewest = 10000;
+		for (const auto& candidate : a_spots) {
+			if (const int blockers = Blockers(*tes, candidate, objects); blockers < fewest) {
+				fewest = blockers;
+				spot = candidate;
+				if (!blockers) break;
+			}
+		}
+		logger::info("Carriage: the spot chosen for the cart has {} thing(s) in the way.", fewest);
+		const auto& a_position = spot.pos;
+		const float a_heading = spot.heading;
+
 		g_enemies = a_enemies;
 		const float s = std::sin(a_heading), c = std::cos(a_heading);
 		int         placed = 0, slot = 0;
@@ -165,13 +224,14 @@ namespace Convoy
 			}
 			RE::NiPoint3 pos{ a_position.x + offset.x * c + offset.y * s, a_position.y - offset.x * s + offset.y * c, a_position.z };
 			if (float land = 0.0f; tes->GetLandHeight(pos, land)) pos.z = land;
-			pos.z += item.kind == Item::Kind::kCart ? a_crew.height + offset.z : 16.0f;
+			pos.z += item.kind == Item::Kind::kCart ? std::min(a_crew.height, 60.0f) + offset.z : 16.0f;
 			auto* cell = tes->GetCell(pos);
 			if (!cell || !cell->IsExteriorCell() || !cell->IsAttached()) continue;
 			const auto handle = data->CreateReferenceAtLocation(base, pos, { 0.0f, 0.0f, a_heading + item.yaw }, cell, world, nullptr, nullptr,
 				RE::ObjectRefHandle{}, false, true);
 			const auto ref = handle.get();
 			if (!ref) continue;
+			ref->SetActivationBlocked(true);  // scenery: there is nobody to hire here
 			const auto now = Clock::now();
 			g_made.push_back({ ref->GetFormID(), pos });
 			g_waiting.push_back({ handle, item.kind, now + std::chrono::milliseconds(2000), now + std::chrono::seconds(20) });

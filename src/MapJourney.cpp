@@ -33,6 +33,9 @@ namespace MapJourney
 			Proceed                                            proceed;
 			MapMarkers::Sync                                   markers;
 			bool                                               calibrated{ false };
+			Art::Pt                                            heading{ 0.0f, -1.0f };  // on screen, smoothed
+			float                                              turn{ 1.0f };
+			bool                                               hasHeading{ false };
 			std::optional<float>                               walkFrom;  // seconds after the start; the zoom is fixed from then
 			std::optional<Clock::time_point>                   loaded;
 			bool                                               held{ false };
@@ -201,6 +204,7 @@ namespace MapJourney
 			const int   style = Settings::Get().mapJourneyPathStyle;
 			const float total = a_journey.along.back();
 			const float unit = a_canvas.Unit();
+			const auto  color = static_cast<std::uint32_t>(Settings::Get().mapJourneyPathColor);
 			auto        screen = [&](float a_along) -> std::optional<Art::Pt> {
 				std::size_t index = 0;
 				const auto  p = Project(a_lens, PointAt(a_journey, a_along, index));
@@ -220,7 +224,7 @@ namespace MapJourney
 					if (along[i] > a_head) add(along[i]);
 				}
 				add(total);
-				Art::Stroke(a_canvas, runs, unit);
+				Art::Stroke(a_canvas, runs, unit, color);
 			} else {
 				const float spacing = Art::Spacing(style) * unit * a_worldPerUnit;
 				const int   marks = static_cast<int>((total - a_head) / spacing);
@@ -235,12 +239,12 @@ namespace MapJourney
 						}
 						if (dash.size() > 1) dashes.push_back(std::move(dash));
 					} else if (const auto p = screen(at)) {
-						Art::Mark(a_canvas, style, *p, unit, static_cast<float>(i) * 0.7f + Seconds(Clock::now() - a_journey.started) * 4.0f);
+						Art::Mark(a_canvas, style, *p, unit, static_cast<float>(i) * 0.7f + Seconds(Clock::now() - a_journey.started) * 4.0f, color);
 					}
 				}
-				if (style == Art::kDashed) Art::Stroke(a_canvas, dashes, unit);
+				if (style == Art::kDashed) Art::Stroke(a_canvas, dashes, unit, color);
 			}
-			if (const auto end = screen(total)) Art::Destination(a_canvas, *end, unit);
+			if (const auto end = screen(total)) Art::Destination(a_canvas, *end, unit, color);
 		}
 
 		// ------------------------------------------------------------------ zoom and marker icons
@@ -487,7 +491,7 @@ namespace MapJourney
 			const float distance = journey.along[journey.plan.stop] * eased;
 			std::size_t index = 0, ignored = 0;
 			const auto  head = PointAt(journey, distance, index);
-			const auto  ahead = PointAt(journey, std::min(journey.along.back(), distance + 1500.0f), ignored);
+			const auto  ahead = PointAt(journey, std::min(journey.along.back(), distance + 4500.0f), ignored);
 
 			Follow(journey, *state, *lens, head, delta);
 			const auto  frame = movie->GetVisibleFrameRect();
@@ -512,9 +516,20 @@ namespace MapJourney
 				if (journey.plan.encounter && t >= 1.0f) {
 					Art::Ambush(*canvas, here, canvas->Unit(), time);
 				} else {
-					const auto next = Project(*lens, ahead);
-					Art::Traveller(*canvas, Settings::Get().mapJourneyIcon, here, next ? canvas->X(*next) - here.x : 0.0f,
-						next ? canvas->Y(*next) - here.y : -1.0f, canvas->Unit(), time);
+					// The direction is eased towards the road ahead, so bends are turned rather than jumped.
+					if (const auto next = Project(*lens, ahead)) {
+						const float dx = canvas->X(*next) - here.x, dy = canvas->Y(*next) - here.y;
+						if (const float length = std::hypot(dx, dy); length > 0.5f) {
+							const float blend = journey.hasHeading ? 1.0f - std::exp(-3.0f * delta) : 1.0f;
+							journey.heading.x += (dx / length - journey.heading.x) * blend;
+							journey.heading.y += (dy / length - journey.heading.y) * blend;
+							// Left or right only changes for a clear turn, not on a road running up or down.
+							const float wanted = dx / length > 0.3f ? 1.0f : dx / length < -0.3f ? -1.0f : journey.turn < 0.0f ? -1.0f : 1.0f;
+							journey.turn = journey.hasHeading ? std::clamp(journey.turn + (wanted > journey.turn ? 1.0f : -1.0f) * 5.0f * delta, -1.0f, 1.0f) : wanted;
+							journey.hasHeading = true;
+						}
+					}
+					Art::Traveller(*canvas, Settings::Get().mapJourneyIcon, here, journey.heading.x, journey.heading.y, journey.turn, canvas->Unit(), time);
 				}
 			}
 			if (Settings::Get().debugLog && now - journey.lastTrace >= std::chrono::seconds(1)) {
@@ -553,11 +568,14 @@ namespace MapJourney
 			// The route is made of 256-unit blocks; average neighbours so the walk does not zigzag.
 			auto&      path = journey.plan.path;
 			const auto raw = path;
-			for (std::size_t i = 1; i + 1 < raw.size(); ++i) {
-				const std::size_t reach = std::min<std::size_t>({ 3, i, raw.size() - 1 - i });
-				RE::NiPoint3      sum{};
-				for (std::size_t j = i - reach; j <= i + reach; ++j) sum += raw[j];
-				path[i] = sum / static_cast<float>(2 * reach + 1);
+			for (int pass = 0; pass < 2; ++pass) {
+				const auto from = pass ? path : raw;
+				for (std::size_t i = 1; i + 1 < from.size(); ++i) {
+					const std::size_t reach = std::min<std::size_t>({ 4, i, from.size() - 1 - i });
+					RE::NiPoint3      sum{};
+					for (std::size_t j = i - reach; j <= i + reach; ++j) sum += from[j];
+					path[i] = sum / static_cast<float>(2 * reach + 1);
+				}
 			}
 			if (journey.surface > 0.0f) {
 				for (auto& point : path) point.z = journey.surface;

@@ -51,7 +51,8 @@ struct Settings
 	float mapJourneyMinSeconds{ 5.0f };
 	float mapJourneyMaxSeconds{ 15.0f };
 	int   mapJourneyPathStyle{ 1 };           // 0 line, 1 dashes, 2 dots, 3 rings, 4 gold coins
-	int   mapJourneyIcon{ 1 };                // 0 arrow, 1 goblin, 2 wolf, 3 fox
+	int   mapJourneyIcon{ 1 };                // 0 arrow, 1 hooded traveller, 2 helm
+	int   mapJourneyPathColor{ 0xF2D37A };    // RRGGBB, for every road style but the coins
 	float mapJourneyViewWidth{ 25000.0f };    // zoom during the journey: game units across the screen
 
 	// -------------------------------------------------------------------- [Pool]

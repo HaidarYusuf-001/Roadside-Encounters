@@ -89,15 +89,11 @@ namespace MapMarkers
 
 	void Sync::Calibrate(RE::MapMenu::RUNTIME_DATA2& a_data, RE::NiCamera& a_lens, float a_sheetHeight)
 	{
-		usable = false;
 		anchors.clear();
-		RE::GFxValue array;
-		const auto   count = a_data.mapMarkers.size();
-		if (!ReadArray(a_data, array) || array.GetArraySize() < count * kStride) {
-			logger::info("Map markers: the movie's marker data was not found ({} markers); icons are hidden for the journey.", count);
-			return;
-		}
+		const auto  count = a_data.mapMarkers.size();
 		const auto* player = RE::PlayerCharacter::GetSingleton();
+		RE::GFxValue array;
+		const bool   readable = ReadArray(a_data, array) && array.GetArraySize() >= count * kStride;
 		std::vector<Sample> samples;
 		anchors.resize(count);
 		for (std::uint32_t i = 0; i < count; ++i) {
@@ -106,43 +102,42 @@ namespace MapMarkers
 			anchor.ref = marker.ref;
 			const auto ref = RE::TESObjectREFR::LookupByHandle(marker.ref);
 			if (!ref || ref.get() == player || marker.type == kYouAreHere) continue;
+			anchor.pos = OnMap(*ref, a_data.worldSpace);
+			// A location shows once it is on the player's map; anything else in the list (quests) always.
+			const auto* extra = ref->extraList.GetByType<RE::ExtraMapMarker>();
+			anchor.show = !extra || !extra->mapData || extra->mapData->flags.all(RE::MapMarkerData::Flag::kVisible);
+			if (!readable) continue;
 
 			RE::GFxValue show, x, y;
 			array.GetElement(i * kStride, &show);
 			array.GetElement(i * kStride + 1, &x);
 			array.GetElement(i * kStride + 2, &y);
 			const bool shown = (show.IsBool() && show.GetBool()) || (show.IsNumber() && show.GetNumber() != 0.0);
-
-			anchor.pos = OnMap(*ref, a_data.worldSpace);
-			const auto* extra = ref->extraList.GetByType<RE::ExtraMapMarker>();
-			// Off screen at the start says nothing; a discovered location may come into view later.
-			anchor.show = shown || (extra && extra->mapData && extra->mapData->flags.all(RE::MapMarkerData::Flag::kVisible));
 			if (shown && x.IsNumber() && y.IsNumber()) {
 				samples.push_back({ anchor.pos, static_cast<float>(x.GetNumber()), static_cast<float>(y.GetNumber()) });
 			}
 		}
 
-		// Which height does this map draw its icons at? Flat paper maps use a sheet far above the land.
-		struct Model
-		{
-			bool  own;
-			float z;
-		};
-		std::vector<Model> models{ { true, 0.0f }, { false, a_sheetHeight }, { false, a_data.playerMarkerPosition.z }, { false, 0.0f } };
-		float              best = 1e9f;
-		std::size_t        inliers = 0;
-		for (const auto& model : models) {
+		// The default: our own projection, on the plane the road is drawn on.
+		ownHeight = a_sheetHeight <= 0.0f;
+		height = a_sheetHeight;
+		ax = ay = 1.0f;
+		bx = by = 0.0f;
+
+		// What the game has drawn can refine it, but only if it is up to date. It often is not: the game
+		// stops updating the icons while the confirmation is open.
+		float best = 0.015f;
+		for (const auto& model : { std::pair{ ownHeight, height }, std::pair{ true, 0.0f }, std::pair{ false, a_data.playerMarkerPosition.z } }) {
 			std::vector<std::pair<float, float>> xs, ys;
-			std::vector<const Sample*>           used;
 			for (const auto& sample : samples) {
 				auto point = sample.pos;
-				if (!model.own) point.z = model.z;
+				if (!model.first) point.z = model.second;
 				float x = 0.0f, y = 0.0f;
 				if (!Project(a_lens, point, x, y)) continue;
 				xs.emplace_back(x, sample.x);
 				ys.emplace_back(y, sample.y);
-				used.push_back(&sample);
 			}
+			if (xs.size() < 5) continue;
 			float sx = 1.0f, tx = 0.0f, sy = 1.0f, ty = 0.0f;
 			FitAxis(xs, sx, tx);
 			FitAxis(ys, sy, ty);
@@ -150,30 +145,35 @@ namespace MapMarkers
 			for (std::size_t i = 0; i < xs.size(); ++i) {
 				errors.push_back(std::hypot(sx * xs[i].first + tx - xs[i].second, sy * ys[i].first + ty - ys[i].second));
 			}
-			const float median = Median(errors);
-			if (median < best) {
+			if (const float median = Median(errors); median < best) {
 				best = median;
-				inliers = static_cast<std::size_t>(std::ranges::count_if(errors, [](float e) { return e < 0.02f; }));
-				ownHeight = model.own;
-				height = model.z;
+				ownHeight = model.first;
+				height = model.second;
 				ax = sx, bx = tx, ay = sy, by = ty;
+				fitted = true;
 			}
 		}
-		usable = samples.size() >= 2 && best < 0.015f && inliers * 5 >= samples.size() * 3 && inliers >= 2;
-		logger::info("Map markers: {} of them, {} on screen; best fit error {:.4f} ({}, x {:.2f}{:+.3f}, y {:.2f}{:+.3f}); {}.", count,
-			samples.size(), best, ownHeight ? std::string("own height") : std::format("plane at {:.0f}", height), ax, bx, ay, by,
-			usable ? "icons follow the camera" : "icons are hidden for the journey");
+		logger::info("Map markers: {} of them, {} on screen, movie data {}; {} ({}, x {:.2f}{:+.3f}, y {:.2f}{:+.3f}).", count, samples.size(),
+			readable ? "ready" : "not ready yet", fitted ? "matched to the game's drawing" : "placed by the mod's own projection",
+			ownHeight ? std::string("own height") : std::format("plane at {:.0f}", height), ax, bx, ay, by);
 	}
 
 	void Sync::Update(RE::MapMenu::RUNTIME_DATA2& a_data, RE::NiCamera& a_lens)
 	{
-		if (!usable) {
-			Hide(a_data);
-			return;
-		}
 		RE::GFxValue array;
 		const auto   count = a_data.mapMarkers.size();
-		if (!ReadArray(a_data, array) || array.GetArraySize() < count * kStride) return;
+		if (!ReadArray(a_data, array) || array.GetArraySize() < count * kStride) {
+			if (!missing) {
+				missing = true;
+				logger::info("Map markers: the movie holds {} values for {} markers; waiting for the rest.",
+					array.IsArray() ? array.GetArraySize() : 0, count);
+			}
+			return;
+		}
+		if (missing) {
+			missing = false;
+			logger::info("Map markers: the movie data is there now.");
+		}
 		for (std::uint32_t i = 0; i < count; ++i) {
 			bool  show = false;
 			float x = 0.0f, y = 0.0f;

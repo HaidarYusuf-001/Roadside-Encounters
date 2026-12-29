@@ -181,6 +181,21 @@ namespace Seamless
 		return nullptr;
 	}
 
+	namespace
+	{
+		// A carriage passenger is still sitting when the trip starts, and would arrive sitting in mid air.
+		// Moving the player onto themselves makes the game let go of the seat.
+		void StandUp(RE::PlayerCharacter* a_player)
+		{
+			auto* state = a_player->AsActorState();
+			if (!state || state->GetSitSleepState() == RE::SIT_SLEEP_STATE::kNormal) return;
+			logger::info("The player is sitting; standing up before the trip.");
+			a_player->MoveTo(a_player);
+			a_player->NotifyAnimationGraph("IdleForceDefaultState");
+			state->actorState1.sitSleepState = RE::SIT_SLEEP_STATE::kNormal;
+		}
+	}
+
 	void Depart(RE::MapMenu* a_map, RE::ObjectRefHandle a_landing)
 	{
 		auto*      player = RE::PlayerCharacter::GetSingleton();
@@ -206,6 +221,7 @@ namespace Seamless
 		// Make room first: the destination is loaded next to everything that is still in memory.
 		if (auto* tes = RE::TES::GetSingleton()) tes->PurgeBufferedCells();
 		Encounter::BeginImmunity(player);
+		StandUp(player);
 		player->data.angle.z = landing->GetAngleZ();
 		Place(player, target, true);
 		logger::info("Moved to ({:.0f}, {:.0f}, {:.0f}) behind the map; waiting for the area to load.", target.x, target.y, target.z);

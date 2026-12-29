@@ -229,7 +229,14 @@ namespace Menu
 			if (d.mapJourneyMaxSeconds < d.mapJourneyMinSeconds) d.mapJourneyMaxSeconds = d.mapJourneyMinSeconds;
 			Slider("Zoom (distance across the screen)", &d.mapJourneyViewWidth, 5000.0f, 150000.0f, "%.0f", "Smaller values zoom in closer.");
 			if (ImGuiMCP::Combo("Road ahead", &d.mapJourneyPathStyle, "Line\0Dashes\0Dots\0Rings\0Gold coins\0")) g_dirty = true;
-			if (ImGuiMCP::Combo("Traveller", &d.mapJourneyIcon, "Arrow\0Goblin\0Wolf head\0Fox\0")) g_dirty = true;
+			if (ImGuiMCP::Combo("Traveller", &d.mapJourneyIcon, "Arrow\0Hooded traveller\0Helm\0")) g_dirty = true;
+			float colour[3]{ static_cast<float>((d.mapJourneyPathColor >> 16) & 0xFF) / 255.0f,
+				static_cast<float>((d.mapJourneyPathColor >> 8) & 0xFF) / 255.0f, static_cast<float>(d.mapJourneyPathColor & 0xFF) / 255.0f };
+			if (ImGuiMCP::ColorEdit3("Road colour", colour)) {
+				auto part = [](float a_value) { return static_cast<int>(std::clamp(a_value, 0.0f, 1.0f) * 255.0f + 0.5f); };
+				d.mapJourneyPathColor = (part(colour[0]) << 16) | (part(colour[1]) << 8) | part(colour[2]);
+				g_dirty = true;
+			}
 			ImGuiMCP::EndDisabled();
 			ImGuiMCP::EndDisabled();
 			if (skyAbove) ImGuiMCP::TextDisabled("Not available with Sky Above, which shows its own flight.");

@@ -28,7 +28,8 @@ namespace MapMarkers
 			bool          show{ false };
 		};
 		std::vector<Anchor> anchors;
-		bool                usable{ false };
+		bool                fitted{ false };
+		bool                missing{ false };
 		bool                ownHeight{ true };  // every icon at the height of its reference, or all on one plane
 		float               height{ 0.0f };
 		float               ax{ 1.0f }, bx{ 0.0f }, ay{ 1.0f }, by{ 0.0f };  // screen = a * projected + b

@@ -240,7 +240,8 @@ bool Settings::LoadFromIni()
 	real("Features", "fMapJourneyMinSeconds", s.mapJourneyMinSeconds, 2.0f, 60.0f);
 	real("Features", "fMapJourneyMaxSeconds", s.mapJourneyMaxSeconds, s.mapJourneyMinSeconds, 60.0f);
 	whole("Features", "iMapJourneyPathStyle", s.mapJourneyPathStyle, 0, 4);
-	whole("Features", "iMapJourneyIcon", s.mapJourneyIcon, 0, 3);
+	whole("Features", "iMapJourneyIcon", s.mapJourneyIcon, 0, 2);
+	whole("Features", "iMapJourneyPathColor", s.mapJourneyPathColor, 0, 0xFFFFFF);
 	real("Features", "fMapJourneyViewWidth", s.mapJourneyViewWidth, 5000.0f, 250000.0f);
 
 	flag("Pool", "bAllowHumans", s.allowHumans);
@@ -328,7 +329,8 @@ void Settings::Save() const
 	Line(o, "fMapJourneyMinSeconds", Num(mapJourneyMinSeconds), "short trips");
 	Line(o, "fMapJourneyMaxSeconds", Num(mapJourneyMaxSeconds), "the longest trips");
 	Line(o, "iMapJourneyPathStyle", std::to_string(mapJourneyPathStyle), "road ahead: 0 line, 1 dashes, 2 dots, 3 rings, 4 gold coins");
-	Line(o, "iMapJourneyIcon", std::to_string(mapJourneyIcon), "traveller: 0 arrow, 1 goblin, 2 wolf head, 3 fox");
+	Line(o, "iMapJourneyIcon", std::to_string(mapJourneyIcon), "traveller: 0 arrow, 1 hooded traveller, 2 helm");
+	Line(o, "iMapJourneyPathColor", std::to_string(mapJourneyPathColor), "road colour as a number: red*65536 + green*256 + blue");
 	Line(o, "fMapJourneyViewWidth", Num(mapJourneyViewWidth), "zoom during the journey: game units across the screen, smaller is closer");
 
 	o += "\n[Pool]\n";

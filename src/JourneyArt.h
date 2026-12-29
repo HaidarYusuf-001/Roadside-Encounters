@@ -30,14 +30,16 @@ namespace Art
 	enum Icon : int
 	{
 		kArrow,
-		kGoblin,
-		kWolf,
-		kFox,
+		kAdventurer,
+		kHelm,
 		kIcons
 	};
 
 	constexpr std::uint32_t kInk = 0x1A140C;
 	constexpr std::uint32_t kGold = 0xF2D37A;
+	constexpr std::uint32_t kIvory = 0xF0EDE4;  // the white of the map's own player marker
+	constexpr std::uint32_t kGrey = 0xA8A59E;
+	constexpr std::uint32_t kDark = 0x4A4843;
 	constexpr float         kTau = 6.2831853f;
 
 	template <class Canvas>
@@ -64,9 +66,9 @@ namespace Art
 
 	// A continuous stroke: the whole road for the solid style, one dash for the dashed one.
 	template <class Canvas>
-	void Stroke(Canvas& c, const std::vector<std::vector<Pt>>& a_runs, float u)
+	void Stroke(Canvas& c, const std::vector<std::vector<Pt>>& a_runs, float u, std::uint32_t a_color = kGold)
 	{
-		for (const auto& [color, width, alpha] : { std::tuple{ kInk, 1.1f, 75.0f }, std::tuple{ kGold, 0.55f, 100.0f } }) {
+		for (const auto& [color, width, alpha] : { std::tuple{ kInk, 1.1f, 75.0f }, std::tuple{ a_color, 0.55f, 100.0f } }) {
 			c.Style(u * width, color, alpha);
 			for (const auto& run : a_runs) {
 				for (std::size_t i = 0; i < run.size(); ++i) {
@@ -79,17 +81,17 @@ namespace Art
 
 	// One mark of the dotted, ringed or coin road. a_phase makes neighbouring coins turn differently.
 	template <class Canvas>
-	void Mark(Canvas& c, int a_style, Pt a_at, float u, float a_phase)
+	void Mark(Canvas& c, int a_style, Pt a_at, float u, float a_phase, std::uint32_t a_color = kGold)
 	{
 		if (a_style == kDotted) {
 			c.Style(u * 0.25f, kInk, 90.0f);
-			c.Fill(kGold, 100.0f);
+			c.Fill(a_color, 100.0f);
 			Circle(c, a_at, u * 0.55f, 8);
 			c.EndFill();
 		} else if (a_style == kRings) {
 			c.Style(u * 0.65f, kInk, 85.0f);
 			Circle(c, a_at, u * 0.8f);
-			c.Style(u * 0.32f, kGold, 100.0f);
+			c.Style(u * 0.32f, a_color, 100.0f);
 			Circle(c, a_at, u * 0.8f);
 		} else if (a_style == kCoins) {
 			// A coin turning on its upright axis.
@@ -111,11 +113,11 @@ namespace Art
 	}
 
 	template <class Canvas>
-	void Destination(Canvas& c, Pt p, float u)
+	void Destination(Canvas& c, Pt p, float u, std::uint32_t a_color = kGold)
 	{
 		const float s = u * 0.9f;
 		c.Style(u * 0.3f, kInk, 100.0f);
-		c.Fill(kGold, 100.0f);
+		c.Fill(a_color, 100.0f);
 		c.Move(p.x, p.y - s);
 		c.Line(p.x + s, p.y);
 		c.Line(p.x, p.y + s);
@@ -188,108 +190,97 @@ namespace Art
 			}
 		};
 
-		// Running, both arms stretched out to grab.
+		// An ellipse, for the stand.
 		template <class Canvas>
-		void Goblin(Figure<Canvas> f, float t)
+		void Oval(Figure<Canvas>& f, std::uint32_t a_fill, float x, float y, float rx, float ry)
 		{
-			constexpr std::uint32_t skin = 0x7DA83C, shade = 0x5C8029, cloth = 0x7A4A24;
-			const float             s = std::sin(t * 13.0f), k = std::cos(t * 13.0f);
-			const float             bob = -std::fabs(k) * 0.35f;
-			// far arm and leg
-			f.Limb(shade, 0.55f, { { 0.3f, -0.4f + bob }, { 1.9f, -0.9f + bob - 0.25f * k }, { 3.2f, -0.7f + bob + 0.3f * k } });
-			f.Limb(shade, 0.65f, { { -0.4f, 1.0f + bob }, { -0.5f - 1.0f * s, 2.0f }, { -0.8f - 1.6f * s, 3.0f - std::max(0.0f, -s) } });
-			// body
-			f.Shape(cloth, { { -1.0f, -0.6f + bob }, { 0.8f, -1.0f + bob }, { 1.0f, 0.6f + bob }, { 0.2f, 1.6f + bob }, { -0.3f, 1.0f + bob },
-				{ -0.9f, 1.7f + bob }, { -1.3f, 0.8f + bob } });
-			// near leg
-			f.Limb(skin, 0.7f, { { -0.2f, 1.1f + bob }, { 0.1f + 1.1f * s, 2.0f }, { -0.2f + 1.7f * s, 3.1f - std::max(0.0f, s) } });
-			// head with long ears
-			const float hy = -2.0f + bob;
-			f.Shape(skin, { { -0.3f, hy - 0.4f }, { -2.9f, hy - 1.5f }, { -0.7f, hy + 0.6f } });
-			f.Shape(skin, { { -0.6f, hy - 1.1f }, { 0.7f, hy - 1.3f }, { 1.5f, hy - 0.5f }, { 2.4f, hy + 0.1f }, { 1.4f, hy + 0.35f },
-				{ 1.2f, hy + 1.1f }, { 0.1f, hy + 1.2f }, { -0.8f, hy + 0.4f } });
-			f.Dot(0xFFD92E, 0.75f, hy - 0.35f, 0.38f);
-			f.Dot(kInk, 0.9f, hy - 0.33f, 0.14f);
-			f.Limb(0x3A2410, 0.12f, { { 0.3f, hy + 0.6f }, { 1.15f, hy + 0.65f } });
-			// near arm with claws
-			const float hx = 3.6f, ay = 0.2f + bob - 0.3f * k;
-			f.Limb(skin, 0.65f, { { 0.2f, -0.2f + bob }, { 1.9f, 0.4f + bob + 0.25f * k }, { hx, ay } });
-			for (const float spread : { -0.55f, 0.0f, 0.55f }) f.Limb(skin, 0.2f, { { hx, ay }, { hx + 0.85f, ay + spread } });
+			f.c.Style(f.u * 0.2f, kInk, 100.0f);
+			f.c.Fill(a_fill, 100.0f);
+			for (int i = 0; i <= 16; ++i) {
+				const float a = kTau * static_cast<float>(i) / 16.0f;
+				const auto  p = f.P(x + rx * std::cos(a), y + ry * std::sin(a));
+				if (i == 0) f.c.Move(p.x, p.y);
+				else f.c.Line(p.x, p.y);
+			}
+			f.c.EndFill();
 		}
 
-		// A wolf head that snaps its jaws as it advances.
+		// A hooded traveller with a staff, walking on a figurine stand. Lit from the front, shaded behind.
 		template <class Canvas>
-		void Wolf(Figure<Canvas> f, float t)
+		void Adventurer(Figure<Canvas> f, float t)
 		{
-			constexpr std::uint32_t fur = 0x8C8F96, dark = 0x5E6169, light = 0xC9CBD0;
-			const float             open = std::fabs(std::sin(t * 9.0f));  // 0 shut, 1 wide
-			const float             up = -0.9f * open, down = 1.5f * open;
-			// mouth behind the jaws
-			f.Shape(0x8E2A2A, { { -0.4f, 0.4f }, { 3.0f, 0.3f + up }, { 2.6f, 0.6f + down } }, 0.1f);
-			// lower jaw
-			f.Shape(light, { { -1.2f, 0.3f }, { 0.4f, 0.6f + 0.2f * down }, { 2.7f, 0.7f + down }, { 2.3f, 1.4f + down }, { 0.2f, 1.9f + 0.4f * down },
-				{ -1.6f, 1.5f } });
-			// skull, ruff and upper jaw
-			f.Shape(fur, { { -1.6f, -1.5f }, { -0.2f, -1.9f }, { 0.9f, -1.1f }, { 3.2f, -0.3f + up }, { 3.3f, 0.3f + up }, { 0.2f, 0.4f },
-				{ -0.9f, 0.9f }, { -1.7f, 2.0f }, { -2.1f, 0.9f }, { -3.0f, 1.0f }, { -2.4f, 0.0f }, { -3.0f, -0.6f }, { -2.1f, -0.9f } });
-			f.Shape(dark, { { -1.7f, -1.4f }, { -1.6f, -3.4f }, { -0.5f, -1.8f } });
-			f.Shape(fur, { { -0.8f, -1.8f }, { -0.1f, -3.5f }, { 0.5f, -1.4f } });
-			f.Dot(0xFFC222, 0.35f, -0.85f, 0.36f);
-			f.Dot(kInk, 0.48f, -0.83f, 0.14f);
-			f.Dot(kInk, 3.25f, -0.2f + up, 0.36f);
-			// fangs
-			if (open > 0.25f) {
-				f.Shape(0xFFFFFF, { { 2.3f, 0.3f + 0.75f * up }, { 2.7f, 0.3f + 0.82f * up }, { 2.45f, 1.0f + 0.75f * up } }, 0.08f);
-				f.Shape(0xFFFFFF, { { 1.8f, 0.7f + 0.7f * down }, { 2.2f, 0.7f + 0.8f * down }, { 2.05f, 0.05f + 0.75f * down } }, 0.08f);
-			}
+			const float s = std::sin(t * 7.0f), k = std::cos(t * 7.0f);
+			const float bob = -0.18f * std::fabs(k);
+			const float sway = 0.25f * std::sin(t * 7.0f - 1.0f);
+			// the stand: a disc with a visible edge
+			Oval(f, kDark, 0.0f, 3.55f, 2.5f, 0.8f);
+			Oval(f, kGrey, 0.0f, 3.2f, 2.5f, 0.8f);
+			// far leg
+			f.Limb(kDark, 0.7f, { { -0.2f, 1.0f + bob }, { -0.3f - 0.6f * s, 2.0f }, { -0.3f - 1.1f * s, 3.05f - 0.4f * std::max(0.0f, -k) } });
+			// cloak
+			f.Shape(kGrey, { { -0.5f, -1.6f + bob }, { 0.4f, -1.5f + bob }, { 0.1f, 0.4f + bob }, { -0.6f, 2.0f + bob }, { -1.5f - sway, 2.3f + bob },
+				{ -2.2f - sway, 1.8f + bob }, { -1.6f, 0.0f + bob }, { -1.1f, -1.2f + bob } });
+			// near leg and boot
+			const float foot = 0.2f + 1.1f * s, lift = 3.05f - 0.4f * std::max(0.0f, k);
+			f.Limb(kIvory, 0.75f, { { 0.2f, 1.0f + bob }, { 0.3f + 0.6f * s, 2.0f }, { foot, lift } });
+			f.Limb(kDark, 0.5f, { { foot - 0.1f, lift }, { foot + 0.55f, lift } });
+			// tunic and belt
+			f.Shape(kIvory, { { -0.6f, -1.4f + bob }, { 0.7f, -1.4f + bob }, { 0.95f, 0.2f + bob }, { 1.1f, 1.4f + bob }, { -0.7f, 1.4f + bob },
+				{ -0.75f, 0.0f + bob } });
+			f.Limb(kDark, 0.3f, { { -0.7f, 0.35f + bob }, { 0.95f, 0.35f + bob } });
+			// hood and face
+			const float hy = -2.35f + bob;
+			f.Shape(kIvory, { { -0.9f, hy + 1.0f }, { -1.15f, hy - 0.1f }, { -0.6f, hy - 1.05f }, { 0.35f, hy - 1.2f }, { 1.05f, hy - 0.6f },
+				{ 1.25f, hy + 0.3f }, { 0.8f, hy + 1.05f }, { 0.0f, hy + 1.2f } });
+			f.Shape(kDark, { { 0.2f, hy - 0.65f }, { 0.85f, hy - 0.35f }, { 1.0f, hy + 0.3f }, { 0.6f, hy + 0.8f }, { 0.1f, hy + 0.55f },
+				{ -0.05f, hy - 0.1f } }, 0.12f);
+			f.Dot(kIvory, 0.62f, hy + 0.0f, 0.13f, 0.0f);
+			// staff and the arm that swings it
+			const float hand = 1.8f + 0.35f * s;
+			f.Limb(kGrey, 0.22f, { { hand - 0.35f - 0.3f * s, -2.4f + bob }, { hand + 0.45f + 0.3f * s, 3.0f } });
+			f.Limb(kIvory, 0.6f, { { 0.3f, -0.9f + bob }, { 0.9f + 0.2f * s, 0.1f + bob }, { hand, -0.1f + bob } });
+			f.Dot(kIvory, hand, -0.1f + bob, 0.32f);
 		}
 
-		// A fox at full gallop, tail streaming.
+		// An iron helm with a spectacle guard, after the old northern finds: a plain round cap, no horns.
 		template <class Canvas>
-		void Fox(Figure<Canvas> f, float t)
+		void Helm(Figure<Canvas> f, float t)
 		{
-			constexpr std::uint32_t fur = 0xD9701E, shade = 0xA34E12, white = 0xF7EFDF, sock = 0x2B1B10;
-			const float             s = std::sin(t * 14.0f), k = std::cos(t * 14.0f);
-			const float             bob = -0.3f * std::fabs(s);
-			const float             wave = 0.45f * std::sin(t * 14.0f + 1.6f);
-			// far legs
-			f.Limb(shade, 0.45f, { { 1.1f, 0.6f + bob }, { 1.6f - 1.0f * s, 1.6f }, { 2.1f - 1.9f * s, 2.5f - std::max(0.0f, k) } });
-			f.Limb(shade, 0.45f, { { -1.3f, 0.6f + bob }, { -1.7f + 1.0f * s, 1.6f }, { -2.2f + 1.9f * s, 2.5f - std::max(0.0f, -k) } });
-			// tail
-			f.Shape(fur, { { -1.7f, -0.3f + bob }, { -3.3f, -1.4f + bob + wave }, { -4.9f, -1.1f + bob - wave }, { -3.6f, 0.0f + bob + wave },
-				{ -1.8f, 0.6f + bob } });
-			f.Shape(white, { { -4.1f, -1.25f + bob - 0.3f * wave }, { -4.9f, -1.1f + bob - wave }, { -4.15f, -0.45f + bob } }, 0.1f);
-			// body
-			f.Shape(fur, { { -2.0f, -0.2f + bob }, { -0.6f, -0.9f + bob }, { 1.3f, -0.8f + bob }, { 1.9f, 0.3f + bob }, { 0.8f, 1.0f + bob },
-				{ -1.4f, 0.9f + bob } });
-			// near legs, with dark socks
-			for (const auto& [x, phase] : { std::pair{ 1.3f, s }, std::pair{ -1.1f, -s } }) {
-				const float lift = std::max(0.0f, x > 0.0f ? -k : k);
-				f.Limb(fur, 0.5f, { { x, 0.6f + bob }, { x + 0.5f * (x > 0 ? 1.0f : -1.0f) + 1.0f * phase, 1.6f } });
-				f.Limb(sock, 0.4f, { { x + 0.5f * (x > 0 ? 1.0f : -1.0f) + 1.0f * phase, 1.6f }, { x + (x > 0 ? 1.0f : -1.0f) + 1.9f * phase, 2.6f - lift } });
+			const float bob = -0.3f * std::fabs(std::sin(t * 7.0f));
+			auto        y = [&](float a_y) { return a_y + bob; };
+			// the shadow it hovers over
+			Oval(f, kDark, 0.0f, 2.9f, 1.8f, 0.45f);
+			// cap
+			f.Shape(kIvory, { { -2.5f, y(0.2f) }, { -2.4f, y(-1.0f) }, { -1.8f, y(-2.0f) }, { -0.8f, y(-2.6f) }, { 0.0f, y(-2.75f) },
+				{ 0.8f, y(-2.6f) }, { 1.8f, y(-2.0f) }, { 2.4f, y(-1.0f) }, { 2.5f, y(0.2f) } });
+			// its shaded side
+			f.Shape(kGrey, { { 0.3f, y(-2.6f) }, { 0.8f, y(-2.6f) }, { 1.8f, y(-2.0f) }, { 2.4f, y(-1.0f) }, { 2.5f, y(0.2f) }, { 1.0f, y(0.2f) },
+				{ 0.9f, y(-1.4f) } }, 0.05f);
+			// ridge over the top and band round the brow
+			f.Limb(kGrey, 0.4f, { { 0.0f, y(-2.95f) }, { 0.0f, y(0.0f) } });
+			f.Limb(kGrey, 0.6f, { { -2.5f, y(0.25f) }, { 2.5f, y(0.25f) } });
+			// the spectacle guard: two rings round the eyes and a bar down the nose
+			f.Shape(kDark, { { -2.2f, y(0.5f) }, { 2.2f, y(0.5f) }, { 1.9f, y(1.5f) }, { 0.9f, y(1.9f) }, { 0.0f, y(1.1f) }, { -0.9f, y(1.9f) },
+				{ -1.9f, y(1.5f) } }, 0.05f);
+			for (const float side : { -1.0f, 1.0f }) {
+				f.Limb(kIvory, 0.45f, { { side * 0.35f, y(0.6f) }, { side * 1.9f, y(0.6f) }, { side * 1.75f, y(1.4f) }, { side * 1.0f, y(1.75f) },
+					{ side * 0.4f, y(1.25f) }, { side * 0.35f, y(0.6f) } });
 			}
-			// head
-			const float hy = -0.9f + bob;
-			f.Shape(shade, { { 1.3f, hy - 0.5f }, { 1.2f, hy - 2.1f }, { 2.2f, hy - 0.8f } });
-			f.Shape(fur, { { 0.9f, hy }, { 1.8f, hy - 1.0f }, { 2.8f, hy - 0.7f }, { 4.1f, hy + 0.35f }, { 2.6f, hy + 0.8f }, { 1.5f, hy + 0.9f } });
-			f.Shape(white, { { 2.2f, hy + 0.35f }, { 4.1f, hy + 0.35f }, { 2.6f, hy + 0.8f } }, 0.1f);
-			f.Shape(fur, { { 1.9f, hy - 0.8f }, { 2.3f, hy - 2.3f }, { 2.9f, hy - 0.6f } });
-			f.Dot(kInk, 2.7f, hy - 0.15f, 0.22f);
-			f.Dot(kInk, 4.1f, hy + 0.3f, 0.26f);
+			f.Limb(kIvory, 0.55f, { { 0.0f, y(0.4f) }, { 0.0f, y(2.2f) } });
+			for (const float x : { -2.0f, -1.0f, 1.0f, 2.0f }) f.Dot(kDark, x, y(0.25f), 0.13f, 0.0f);
 		}
 	}
 
-	// a_at is the point on the road; a_dx, a_dy the direction of travel on screen.
+	// a_at is the point on the road; a_dx, a_dy the direction of travel on screen. a_turn is -1 facing left,
+	// +1 facing right, and passes smoothly between them, so a figure turns round instead of flipping.
 	template <class Canvas>
-	void Traveller(Canvas& c, int a_icon, Pt a_at, float a_dx, float a_dy, float u, float a_time)
+	void Traveller(Canvas& c, int a_icon, Pt a_at, float a_dx, float a_dy, float a_turn, float u, float a_time)
 	{
-		if (a_icon > kArrow && a_icon < kIcons) {
-			// Figures stay upright and turn to face left or right.
-			const float                face = a_dx < 0.0f ? -1.0f : 1.0f;
-			const Detail::Figure<Canvas> figure{ c, { a_at.x, a_at.y - u * 1.6f }, u * 1.05f, face };
-			if (a_icon == kGoblin) Detail::Goblin(figure, a_time);
-			else if (a_icon == kWolf) Detail::Wolf(figure, a_time);
-			else Detail::Fox(figure, a_time);
+		if (a_icon == kAdventurer || a_icon == kHelm) {
+			const float face = (a_turn < 0.0f ? -1.0f : 1.0f) * std::clamp(std::fabs(a_turn), 0.3f, 1.0f);
+			const Detail::Figure<Canvas> figure{ c, { a_at.x, a_at.y - u * 3.0f }, u, a_icon == kHelm ? 1.0f : face };
+			if (a_icon == kHelm) Detail::Helm(figure, a_time);
+			else Detail::Adventurer(figure, a_time);
 			return;
 		}
 		float fx = a_dx, fy = a_dy;
