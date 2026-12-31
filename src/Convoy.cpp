@@ -157,6 +157,9 @@ namespace Convoy
 			auto* base = LastingBase(*actor);
 			if (!base) continue;
 			const float distance = gap(actor, main);
+			if (!actor->IsGuard() && distance <= (FromCarriageMod(base) ? 1500.0f : IsHorse(*actor) ? 600.0f : 350.0f)) {
+				crew.originals.push_back(actor->GetHandle());
+			}
 			std::optional<Item::Kind> kind;
 			if (IsHorse(*actor)) {
 				if (!horse && distance <= 600.0f) kind = Item::Kind::kHorse, horse = true;
@@ -238,6 +241,23 @@ namespace Convoy
 			++placed;
 		}
 		logger::info("Carriage: left {} of {} thing(s) near ({:.0f}, {:.0f}).", placed, a_crew.items.size(), a_position.x, a_position.y);
+	}
+
+	void Refresh(const Crew& a_crew)
+	{
+		const auto* player = RE::PlayerCharacter::GetSingleton();
+		if (!player) return;
+		for (const auto& handle : a_crew.originals) {
+			const auto ref = handle.get();
+			auto*      actor = ref ? ref->As<RE::Actor>() : nullptr;
+			if (!actor || actor->IsDead() || actor->IsDisabled() || actor->IsPlayerTeammate()) continue;
+			// Only out of sight.
+			if (actor->GetWorldspace() == player->GetWorldspace() && actor->GetPosition().GetDistance(player->GetPosition()) < 8000.0f) continue;
+			actor->Disable();
+			actor->Enable(false);
+			actor->EvaluatePackage();
+			logger::info("Carriage: reset '{}' at the hired carriage.", actor->GetName() ? actor->GetName() : "?");
+		}
 	}
 
 	void Tick(RE::PlayerCharacter* a_player)

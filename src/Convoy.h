@@ -25,6 +25,7 @@ namespace Convoy
 	{
 		std::vector<Item> items;
 		float             height{ 0.0f };  // of the main cart above the ground
+		std::vector<RE::ObjectRefHandle> originals;  // the hired carriage's own people and horse
 	};
 
 	// What stands around the player when the carriage is hired. Empty if no cart is found.
@@ -39,6 +40,10 @@ namespace Convoy
 	// Puts the copies on the road, at the first of a_spots (best first) where nothing is in the way; the
 	// guards among them attack a_enemies.
 	void Place(const Crew& a_crew, const std::vector<Spot>& a_spots, const std::vector<RE::ObjectRefHandle>& a_enemies);
+
+	// After a trip without a loading screen: the carriage that was hired never got the reset a loading
+	// screen gives it, and its driver can be left unable to talk or to take the reins again.
+	void Refresh(const Crew& a_crew);
 
 	// Every frame on the main thread.
 	void Tick(RE::PlayerCharacter* a_player);

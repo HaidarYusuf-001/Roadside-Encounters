@@ -27,10 +27,8 @@ namespace MapJourney
 
 	void Install();
 
-	// Walks on the map that is open. False if the animation cannot run; the caller then travels as usual.
-	bool Begin(RE::MapMenu* a_map, Plan a_plan, Proceed a_proceed);
-
-	// Opens the map first (carriages). If it cannot be used, a_proceed runs.
+	// Opens the map and walks on it; a map that is already open is closed and opened anew. If the map
+	// cannot be used, a_proceed runs.
 	void Open(Plan a_plan, Proceed a_proceed);
 
 	// Every frame of the game: gives up on a map that never opened.

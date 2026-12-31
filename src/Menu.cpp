@@ -227,7 +227,8 @@ namespace Menu
 			Slider("Animation, short trips (seconds)", &d.mapJourneyMinSeconds, 2.0f, 30.0f, "%.0f", "");
 			Slider("Animation, long trips (seconds)", &d.mapJourneyMaxSeconds, 2.0f, 60.0f, "%.0f", "");
 			if (d.mapJourneyMaxSeconds < d.mapJourneyMinSeconds) d.mapJourneyMaxSeconds = d.mapJourneyMinSeconds;
-			Slider("Zoom (distance across the screen)", &d.mapJourneyViewWidth, 5000.0f, 150000.0f, "%.0f", "Smaller values zoom in closer.");
+			Slider("Zoom (distance across the screen)", &d.mapJourneyViewWidth, 500.0f, 60000.0f, "%.0f", "Smaller values zoom in closer. The map moves faster past a close camera.");
+			if (ImGuiMCP::SliderInt("Map icon size (%)", &d.mapJourneyMarkerScale, 100, 300)) g_dirty = true;
 			if (ImGuiMCP::Combo("Road ahead", &d.mapJourneyPathStyle, "Line\0Dashes\0Dots\0Rings\0Gold coins\0")) g_dirty = true;
 			if (ImGuiMCP::Combo("Traveller", &d.mapJourneyIcon, "Arrow\0Hooded traveller\0Helm\0")) g_dirty = true;
 			float colour[3]{ static_cast<float>((d.mapJourneyPathColor >> 16) & 0xFF) / 255.0f,

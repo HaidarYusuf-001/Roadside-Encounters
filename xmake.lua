@@ -1,7 +1,7 @@
 -- RoadsideEncounters: SKSE plugin build (requires xmake >= 3.0.0)
 set_xmakever("3.0.0")
 set_project("RoadsideEncounters")
-set_version("0.9.1")
+set_version("0.9.4")
 set_license("GPL-3.0-or-later")
 set_arch("x64")
 set_languages("c++23")

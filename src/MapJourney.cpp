@@ -18,12 +18,11 @@ namespace MapJourney
 		constexpr float       kHold = 0.8f;            // pause at the end of the road
 		constexpr float       kHoldEncounter = 1.6f;   // longer, to show the ambush mark
 		constexpr float       kSkipGuard = 0.4f;       // ignores the click that confirmed the travel
-		constexpr float       kDepartAt = 0.6f;        // the player is moved once the camera has settled on the start
 		constexpr float       kLoadLimit = 25.0f;      // seconds to wait for the area before giving up
 		constexpr float       kFade = 0.5f;            // to black, over the map
 		constexpr float       kBlack = 0.4f;           // stays black while the game takes over
-		constexpr float       kZoomSpeed = 7.0f;       // wheel notches per second at most
-		constexpr float       kZoomLimit = 3.5f;       // the walk starts by then, zoom finished or not
+		constexpr float       kZoomFrom = 0.2f;        // the camera starts to close in
+		constexpr float       kZoomLimit = 5.0f;       // the walk starts by then, zoom finished or not
 		constexpr float       kPauseAfter = 1.0f;      // the loaded world settles, then waits for the map
 		constexpr float       kOpenDelay = 0.35f;      // a map we opened needs a moment before it can be used
 
@@ -43,13 +42,15 @@ namespace MapJourney
 			std::vector<float>                                 along;     // distance along plan.path, per point
 			float                                              surface{ 0.0f };  // height of a flat map sheet, 0 for a 3D map
 			// smooth zoom to a fixed view width
-			float                                              zoomStep{ 0.0f };   // what one wheel notch writes to the camera
-			float                                              zoomRate{ 0.0f };   // notches per second, + is in
+			float                                              zoomStep{ 0.0f };    // what one wheel notch writes to the camera
+			float                                              notches{ 0.3f };     // notches fed to the camera per frame
 			float                                              zoomSign{ 1.0f };
 			float                                              firstWidth{ 0.0f };
 			float                                              width{ 0.0f };
-			float                                              markWidth{ 0.0f };  // width at the last progress check
-			Clock::time_point                                  markTime{};
+			float                                              height{ 0.0f };      // camera above the map, last frame
+			float                                              sinking{ 0.0f };     // smoothed rate of descent, per second (logarithmic)
+			float                                              markHeight{ 0.0f };  // at the last progress check
+			float                                              markTime{ 0.0f };
 			bool                                               zoomProbed{ false };
 			bool                                               zoomDone{ false };
 			// the end of a journey without a loading screen
@@ -72,10 +73,41 @@ namespace MapJourney
 			Proceed           proceed;
 			Clock::time_point asked;
 			std::optional<Clock::time_point> shown;
+			bool                             sent{ false };  // the request to open the map
 		};
 		std::optional<Pending> g_pending;
 
 		float Seconds(Clock::duration a_duration) { return std::chrono::duration<float>(a_duration).count(); }
+
+		// How close the map zooms is a setting of the worldspace (the lowest height of its camera), made for
+		// looking at the whole province. It is lowered for the journey and put back afterwards.
+		struct Floor
+		{
+			RE::TESWorldSpace* world{ nullptr };
+			float              original{ 0.0f };
+		};
+		Floor g_floor;
+
+		void RestoreFloor()
+		{
+			if (g_floor.world) g_floor.world->worldMapData.cameraData.minHeight = g_floor.original;
+			g_floor = {};
+		}
+
+		void LowerFloor(const RE::TESWorldSpace* a_shown, float a_height)
+		{
+			if (!g_floor.world) {
+				// Worldspaces without heights of their own (walled cities) use their parent's.
+				auto* world = const_cast<RE::TESWorldSpace*>(a_shown);
+				for (int i = 0; world && i < 8 && world->parentWorld; ++i) {
+					if (world->worldMapData.cameraData.maxHeight > world->worldMapData.cameraData.minHeight) break;
+					world = world->parentWorld;
+				}
+				if (!world) return;
+				g_floor = { world, world->worldMapData.cameraData.minHeight };
+			}
+			g_floor.world->worldMapData.cameraData.minHeight = std::min(g_floor.original, a_height);
+		}
 
 		RE::MapCameraStates::World* WorldState(RE::MapCamera& a_camera)
 		{
@@ -124,7 +156,10 @@ namespace MapJourney
 		// camera position translating the view: how far each step must go is measured by projecting.
 		void Follow(Journey& a_journey, RE::MapCameraStates::World& a_state, RE::NiCamera& a_lens, const RE::NiPoint3& a_point, float a_delta)
 		{
-			const float gain = 1.0f - std::exp(-6.0f * a_delta);
+			// Once walking the camera has to keep up exactly: close to the ground any lag loses the traveller.
+			const float soft = 1.0f - std::exp(-6.0f * a_delta);
+			const float tight = a_journey.walkFrom ? std::clamp((Seconds(Clock::now() - a_journey.started) - *a_journey.walkFrom) * 2.0f, 0.0f, 1.0f) : 0.0f;
+			const float gain = soft + (1.0f - soft) * tight;
 			auto&       position = a_state.currentPosition;
 			a_state.currentPositionScrollOffset = {};
 
@@ -211,27 +246,25 @@ namespace MapJourney
 				if (!p || p->x < -0.1f || p->x > 1.1f || p->y < -0.1f || p->y > 1.1f) return std::nullopt;
 				return Art::Pt{ a_canvas.X(*p), a_canvas.Y(*p) };
 			};
+			// Only the stretch that can be on screen; close to the ground the rest is far outside it.
+			const float window = a_journey.width > 0.0f ? a_journey.width * 8.0f : total;
+			const float end = std::min(total, a_head + window);
 			if (style == Art::kSolid || a_worldPerUnit <= 0.0f) {
 				std::vector<std::vector<Art::Pt>> runs(1);
-				const auto&                       along = a_journey.along;
-				const std::size_t                 step = std::max<std::size_t>(1, along.size() / 600);
-				auto                              add = [&](float a_at) {
-					if (const auto p = screen(a_at)) runs.back().push_back(*p);
+				const float                       fine = a_journey.width > 0.0f ? a_journey.width / 60.0f : 256.0f;
+				const int                         samples = std::clamp(static_cast<int>((end - a_head) / std::max(fine, 1.0f)), 1, 600);
+				for (int i = 0; i <= samples; ++i) {
+					if (const auto p = screen(a_head + (end - a_head) * static_cast<float>(i) / static_cast<float>(samples))) runs.back().push_back(*p);
 					else if (!runs.back().empty()) runs.emplace_back();
-				};
-				add(a_head);
-				for (std::size_t i = 0; i < along.size(); i += step) {
-					if (along[i] > a_head) add(along[i]);
 				}
-				add(total);
 				Art::Stroke(a_canvas, runs, unit, color);
 			} else {
 				const float spacing = Art::Spacing(style) * unit * a_worldPerUnit;
-				const int   marks = static_cast<int>((total - a_head) / spacing);
+				const int   last = static_cast<int>((total - a_head - spacing * 0.4f) / spacing);
+				const int   first = std::max(1, static_cast<int>((total - end) / spacing));
 				std::vector<std::vector<Art::Pt>> dashes;
-				for (int i = std::min(marks, 1500); i >= 1; --i) {
+				for (int i = std::min(last, first + 600); i >= first; --i) {
 					const float at = total - spacing * static_cast<float>(i);
-					if (at < a_head + spacing * 0.4f) continue;
 					if (style == Art::kDashed) {
 						std::vector<Art::Pt> dash;
 						for (int k = 0; k <= 3; ++k) {
@@ -262,57 +295,78 @@ namespace MapJourney
 			return across > 1e-7f ? std::optional<float>(kProbe / across) : std::nullopt;
 		}
 
-		// Eases the zoom towards the wanted width. The mouse wheel is the map's own control for it; to get a
-		// smooth motion, one notch is spread over many frames.
-		void Zoom(Journey& a_journey, RE::MapMenu* a_map, RE::MapCamera& a_camera, float a_width, float a_delta)
+		// Zooms in with the map's own control until the wanted width is on screen. The camera's lowest height
+		// is moved down to where that width is, so the zoom comes to rest there.
+		void CloseIn(Journey& a_journey, RE::MapMenu* a_map, RE::MapMenu::RUNTIME_DATA2& a_data, RE::NiCamera& a_lens,
+			const RE::NiPoint3& a_head, float a_time, float a_width, float a_delta)
 		{
-			const auto now = Clock::now();
+			auto&       camera = a_data.camera;
+			const float surface = a_journey.surface > 0.0f ? a_journey.surface : a_head.z;
+			const float height = a_lens.world.translate.z - surface;
 			a_journey.width = a_width;
 			if (a_journey.firstWidth == 0.0f) {
-				a_journey.firstWidth = a_journey.markWidth = a_width;
-				a_journey.markTime = now;
+				a_journey.firstWidth = a_width;
+				const auto& limits = a_data.worldSpace->worldMapData.cameraData;
+				logger::info("Map journey: view is {:.0f} units wide, wanted {:.0f}; camera {:.0f} above the map, limits {:.0f} to {:.0f} (map at {:.0f}).",
+					a_width, a_journey.plan.viewWidth, height, limits.minHeight, limits.maxHeight, surface);
 			}
-			if (a_journey.zoomDone) return;
+			if (a_journey.zoomDone || a_time < kZoomFrom || !(height > 0.0f)) {
+				camera.zoomInput = 0.0f;
+				return;
+			}
 
 			if (!a_journey.zoomProbed) {
 				// Learn what a notch writes, then take it back.
 				a_journey.zoomProbed = true;
-				const float before = a_camera.zoomInput;
+				camera.zoomInput = 0.0f;
 				MapControls::Zoom(a_map, true);
-				a_journey.zoomStep = a_camera.zoomInput - before;
-				if (std::isfinite(a_journey.zoomStep) && a_journey.zoomStep != 0.0f) a_camera.zoomInput = before;
-				else a_journey.zoomStep = 0.0f;
-				logger::info("Map journey: one wheel notch writes {:.4f}; view is {:.0f} units wide, wanted {:.0f}.", a_journey.zoomStep, a_width, a_journey.plan.viewWidth);
+				a_journey.zoomStep = camera.zoomInput;
+				camera.zoomInput = 0.0f;
+				if (!std::isfinite(a_journey.zoomStep) || a_journey.zoomStep == 0.0f) a_journey.zoomStep = 1.0f;
+				a_journey.height = a_journey.markHeight = height;
+				a_journey.markTime = a_time;
 				return;
 			}
 
 			const float error = std::log(a_width / a_journey.plan.viewWidth);  // + means zoom in
-			if (std::abs(error) < 0.04f) {
+			if (std::abs(error) < 0.05f) {
 				a_journey.zoomDone = true;
+				camera.zoomInput = 0.0f;
+				logger::info("Map journey: zoomed to {:.0f} units wide after {:.1f} s.", a_width, a_time);
 				return;
 			}
-			const float wanted = std::clamp(error * 6.0f, -kZoomSpeed, kZoomSpeed);
-			a_journey.zoomRate += std::clamp(wanted - a_journey.zoomRate, -14.0f * a_delta, 14.0f * a_delta);
+			// The width shrinks with the height above the map.
+			const float wantedHeight = std::max(50.0f, height * a_journey.plan.viewWidth / a_width);
+			LowerFloor(a_data.worldSpace, surface + wantedHeight);
 
-			if (Seconds(now - a_journey.markTime) > 0.6f) {
-				const float change = std::log(a_width / a_journey.markWidth);
-				if (std::abs(change) < 0.005f) {
-					a_journey.zoomDone = true;  // the map (mod) does not zoom any further
-					return;
+			// Feed the wheel harder or softer until the camera descends at an even, easing pace.
+			if (a_delta > 0.0f) {
+				const float rate = (std::log(a_journey.height) - std::log(height)) / a_delta;
+				a_journey.sinking += (rate - a_journey.sinking) * std::min(1.0f, 8.0f * a_delta);
+				const float wanted = std::clamp(std::abs(error) * 3.0f, 0.15f, 2.5f) * std::min(1.0f, (a_time - kZoomFrom) * 2.0f);
+				const float got = error > 0.0f ? a_journey.sinking : -a_journey.sinking;
+				a_journey.notches = std::clamp(a_journey.notches * std::exp(std::clamp(wanted - got, -2.0f, 2.0f) * 3.0f * a_delta), 0.02f, 25.0f);
+			}
+			a_journey.height = height;
+			camera.zoomInput = a_journey.zoomStep * a_journey.notches * (error > 0.0f ? 1.0f : -1.0f) * a_journey.zoomSign;
+
+			if (a_time - a_journey.markTime > 0.7f) {
+				const float change = std::log(height / a_journey.markHeight);
+				// Zooming in must bring the camera down; if it went the other way, the sign is reversed.
+				if ((change > 0.02f && error > 0.0f) || (change < -0.02f && error < 0.0f)) a_journey.zoomSign = -a_journey.zoomSign;
+				else if (std::abs(change) < 0.003f && a_journey.notches > 5.0f) {
+					a_journey.zoomDone = true;
+					camera.zoomInput = 0.0f;
+					logger::warn("Map journey: the map does not zoom further: {:.0f} units wide, camera {:.0f} above it (lowest allowed {:.0f}).",
+						a_width, height, a_data.worldSpace->worldMapData.cameraData.minHeight - surface);
 				}
-				// Zooming in must make the view narrower; if it went the other way, the sign is reversed.
-				if ((change > 0.02f && a_journey.zoomRate > 0.0f) || (change < -0.02f && a_journey.zoomRate < 0.0f)) a_journey.zoomSign = -a_journey.zoomSign;
-				a_journey.markWidth = a_width;
-				a_journey.markTime = now;
+				a_journey.markHeight = height;
+				a_journey.markTime = a_time;
 			}
 
-			const float notches = a_journey.zoomRate * a_journey.zoomSign * a_delta;
-			if (a_journey.zoomStep != 0.0f) {
-				const float limit = std::abs(a_journey.zoomStep) * 2.0f;
-				a_camera.zoomInput = std::clamp(a_camera.zoomInput + a_journey.zoomStep * notches, -limit, limit);
-			} else if (notches != 0.0f) {
-				MapControls::Zoom(a_map, notches > 0.0f, std::abs(notches));
-			}
+			// Very close to the map the near clipping plane would cut it away.
+			auto& frustum = a_lens.GetRuntimeData2().viewFrustum;
+			if (frustum.fNear > height * 0.2f) frustum.fNear = std::max(1.0f, height * 0.2f);
 		}
 
 		// Calls the game's own Game.FadeOutGame(false, true, ...): from black back to the world.
@@ -349,7 +403,9 @@ namespace MapJourney
 
 		void CloseMap()
 		{
+			Seamless::Closing(OpenMap().get());
 			g_journey.reset();
+			RestoreFloor();
 			if (auto* queue = RE::UIMessageQueue::GetSingleton()) {
 				queue->AddMessage(RE::MapMenu::MENU_NAME, RE::UI_MESSAGE_TYPE::kHide, nullptr);
 			}
@@ -376,6 +432,7 @@ namespace MapJourney
 				if (!g_journey) return;
 				const auto proceed = std::move(g_journey->proceed);
 				g_journey.reset();
+				RestoreFloor();
 				if (proceed) proceed();
 			});
 		}
@@ -402,7 +459,7 @@ namespace MapJourney
 
 		void Advance(RE::MapMenu* a_map)
 		{
-			if (!g_journey && g_pending) StartPending(a_map);
+			if (!g_journey && g_pending && g_pending->sent) StartPending(a_map);
 			if (!g_journey || g_journey->queued) return;
 			auto& journey = *g_journey;
 			if (a_map != journey.menu) return;
@@ -460,7 +517,12 @@ namespace MapJourney
 						if (!g_journey) return;
 						auto* ui = RE::UI::GetSingleton();
 						auto  map = ui ? ui->GetMenu<RE::MapMenu>() : nullptr;
-						if (map) Seamless::Depart(map.get(), g_journey->plan.landing);
+						// A carriage passenger gets off the seat first, out of sight behind the map.
+					if (map && !Seamless::StandUp(map.get())) {
+						g_journey->departAsked = false;
+						return;
+					}
+					if (map) Seamless::Depart(map.get(), g_journey->plan.landing);
 						if (!Seamless::Departed()) g_journey->plan.seamless = false;
 					});
 				} else if (Seamless::Departed()) {
@@ -498,10 +560,10 @@ namespace MapJourney
 			const float height = frame.bottom - frame.top;
 			const float aspect = height > 1.0f ? (frame.right - frame.left) / height : 16.0f / 9.0f;
 			const auto  width = ViewWidth(*lens, head, aspect);
-			if (!journey.walkFrom) {
-				if (width) Zoom(journey, a_map, data->camera, *width, delta);
+			if (width && !journey.walkFrom) {
+				CloseIn(journey, a_map, *data, *lens, head, time, *width, delta);
 			} else {
-				data->camera.zoomInput = 0.0f;
+				data->camera.zoomInput = 0.0f;  // the wheel is not the player's during the journey
 				if (width) journey.width = *width;
 			}
 			journey.markers.Update(*data, *lens);
@@ -585,6 +647,7 @@ namespace MapJourney
 				journey.along.push_back(journey.along.back() + path[i].GetDistance(path[i - 1]));
 			}
 			journey.started = journey.lastFrame = Clock::now();
+			RestoreFloor();
 			logger::info("Map journey: {:.0f} units in {:.1f} s{}.", journey.along[journey.plan.stop], journey.plan.seconds,
 				journey.plan.seamless ? ", without a loading screen" : "");
 			g_journey = std::move(journey);
@@ -653,32 +716,44 @@ namespace MapJourney
 		logger::info("Hooked the map for the travel animation.");
 	}
 
-	bool Begin(RE::MapMenu* a_map, Plan a_plan, Proceed a_proceed)
+	namespace
 	{
-		if (g_journey || g_pending) return true;  // already walking
-		return Start(a_map, std::move(a_plan), std::move(a_proceed));
+		void RequestMap()
+		{
+			auto* queue = RE::UIMessageQueue::GetSingleton();
+			if (!queue) return;
+			// Carriage scripts often fade to black first; the map has to be seen.
+			if (auto* vm = RE::BSScript::Internal::VirtualMachine::GetSingleton()) {
+				RE::BSTSmartPointer<RE::BSScript::IStackCallbackFunctor> result;
+				vm->DispatchStaticCall("Game", "FadeOutGame", RE::MakeFunctionArguments(false, true, 0.0f, 0.3f), result);
+			}
+			g_pending->sent = true;
+			g_pending->asked = Clock::now();
+			queue->AddMessage(RE::MapMenu::MENU_NAME, RE::UI_MESSAGE_TYPE::kShow, nullptr);
+		}
 	}
 
 	void Open(Plan a_plan, Proceed a_proceed)
 	{
 		if (g_journey || g_pending) return;
-		auto* queue = RE::UIMessageQueue::GetSingleton();
-		if (!queue) {
-			if (a_proceed) a_proceed();
-			return;
-		}
-		// Carriage scripts often fade to black first; the map has to be seen.
-		if (auto* vm = RE::BSScript::Internal::VirtualMachine::GetSingleton()) {
-			RE::BSTSmartPointer<RE::BSScript::IStackCallbackFunctor> result;
-			vm->DispatchStaticCall("Game", "FadeOutGame", RE::MakeFunctionArguments(false, true, 0.0f, 0.3f), result);
-		}
 		g_pending = Pending{ std::move(a_plan), std::move(a_proceed), Clock::now(), std::nullopt };
-		queue->AddMessage(RE::MapMenu::MENU_NAME, RE::UI_MESSAGE_TYPE::kShow, nullptr);
+		// A map that is already open (map travel) is closed first: in it the game leaves icons undrawn.
+		if (OpenMap()) {
+			if (auto* queue = RE::UIMessageQueue::GetSingleton()) queue->AddMessage(RE::MapMenu::MENU_NAME, RE::UI_MESSAGE_TYPE::kHide, nullptr);
+		} else {
+			RequestMap();
+		}
 	}
 
 	void Poll()
 	{
-		if (!g_pending || g_pending->shown || Seconds(Clock::now() - g_pending->asked) < 3.0f) return;
+		if (!g_pending || g_pending->shown) return;
+		const float waited = Seconds(Clock::now() - g_pending->asked);
+		if (!g_pending->sent && !OpenMap()) {
+			RequestMap();
+			return;
+		}
+		if (waited < 3.0f) return;
 		logger::warn("Map journey: the map did not open; travelling as usual.");
 		const auto proceed = std::move(g_pending->proceed);
 		g_pending.reset();
@@ -703,11 +778,13 @@ namespace MapJourney
 		}
 		if (g_journey->closing) {
 			g_journey.reset();  // already arrived
+			RestoreFloor();
 			return true;
 		}
 		if (!Seamless::Departed()) return false;
 		ArriveBehindMap();
 		g_journey.reset();
+		RestoreFloor();
 		return true;
 	}
 
@@ -715,6 +792,7 @@ namespace MapJourney
 	{
 		g_journey.reset();
 		g_pending.reset();
+		RestoreFloor();
 		Seamless::Abort();
 	}
 }

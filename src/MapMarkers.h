@@ -30,6 +30,8 @@ namespace MapMarkers
 		std::vector<Anchor> anchors;
 		bool                fitted{ false };
 		bool                missing{ false };
+		float               scale{ 0.0f };      // the game's icon size in percent, 0: unknown
+		std::uint32_t       repaired{ 0 };
 		bool                ownHeight{ true };  // every icon at the height of its reference, or all on one plane
 		float               height{ 0.0f };
 		float               ax{ 1.0f }, bx{ 0.0f }, ay{ 1.0f }, by{ 0.0f };  // screen = a * projected + b

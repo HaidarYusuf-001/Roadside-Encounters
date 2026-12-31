@@ -18,6 +18,7 @@ namespace Seamless
 		bool g_running{ false };      // the world is running under our map
 		bool g_newCells{ false };
 		bool g_unpausedByUs{ false };
+		std::optional<Clock::time_point> g_standing;  // getting a seated player up before moving them
 
 		struct Move
 		{
@@ -181,19 +182,26 @@ namespace Seamless
 		return nullptr;
 	}
 
-	namespace
+	bool StandUp(RE::MapMenu* a_map)
 	{
-		// A carriage passenger is still sitting when the trip starts, and would arrive sitting in mid air.
-		// Moving the player onto themselves makes the game let go of the seat.
-		void StandUp(RE::PlayerCharacter* a_player)
-		{
-			auto* state = a_player->AsActorState();
-			if (!state || state->GetSitSleepState() == RE::SIT_SLEEP_STATE::kNormal) return;
-			logger::info("The player is sitting; standing up before the trip.");
-			a_player->MoveTo(a_player);
-			a_player->NotifyAnimationGraph("IdleForceDefaultState");
-			state->actorState1.sitSleepState = RE::SIT_SLEEP_STATE::kNormal;
+		auto*       player = RE::PlayerCharacter::GetSingleton();
+		const auto* state = player ? player->AsActorState() : nullptr;
+		if (!state || state->GetSitSleepState() == RE::SIT_SLEEP_STATE::kNormal) {
+			if (g_standing) logger::info("The player got up after {:.1f} s.", std::chrono::duration<float>(Clock::now() - *g_standing).count());
+			g_standing.reset();
+			return true;
 		}
+		if (!g_standing) {
+			// The animation only plays with the game running.
+			g_standing = Clock::now();
+			g_running = !g_souls;
+			Unpause(a_map);
+			player->NotifyAnimationGraph("IdleForceDefaultState");
+			return false;
+		}
+		if (Clock::now() - *g_standing < std::chrono::milliseconds(2500)) return false;
+		g_standing.reset();
+		return true;  // still seated: Depart refuses
 	}
 
 	void Depart(RE::MapMenu* a_map, RE::ObjectRefHandle a_landing)
@@ -201,6 +209,13 @@ namespace Seamless
 		auto*      player = RE::PlayerCharacter::GetSingleton();
 		const auto landing = a_landing.get();
 		if (g_move || !player || !landing) return;
+		// Moving a seated player leaves them sitting in mid air. The game's own travel handles that; we do not.
+		if (const auto* state = player->AsActorState(); state && state->GetSitSleepState() != RE::SIT_SLEEP_STATE::kNormal) {
+			logger::warn("The player is still sitting (state {}); this trip uses the loading screen.", static_cast<int>(state->GetSitSleepState()));
+			Repause();
+			g_running = false;
+			return;
+		}
 		const auto target = landing->GetPosition();
 		if (!std::isfinite(target.x) || !std::isfinite(target.y) || !std::isfinite(target.z)) return;
 
@@ -221,7 +236,6 @@ namespace Seamless
 		// Make room first: the destination is loaded next to everything that is still in memory.
 		if (auto* tes = RE::TES::GetSingleton()) tes->PurgeBufferedCells();
 		Encounter::BeginImmunity(player);
-		StandUp(player);
 		player->data.angle.z = landing->GetAngleZ();
 		Place(player, target, true);
 		logger::info("Moved to ({:.0f}, {:.0f}, {:.0f}) behind the map; waiting for the area to load.", target.x, target.y, target.z);
@@ -290,7 +304,15 @@ namespace Seamless
 		}
 		g_move.reset();
 		g_running = false;
-		g_unpausedByUs = false;  // the map is closing: it no longer counts as pausing, so nothing to restore
+	}
+
+	// The map has to close as the pausing menu it was opened as, or the game does not bring back the sounds
+	// it muted for the pause (they stayed off until another menu was opened).
+	void Closing(RE::MapMenu* a_map)
+	{
+		if (a_map) Repause();
+		g_unpausedByUs = false;
+		g_standing.reset();
 	}
 
 	void Abort()
@@ -298,6 +320,7 @@ namespace Seamless
 		if (g_move) Restore(RE::PlayerCharacter::GetSingleton());
 		Repause();
 		g_move.reset();
+		g_standing.reset();
 		g_running = false;
 	}
 }

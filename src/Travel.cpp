@@ -644,11 +644,52 @@ namespace Travel
 			source->SendEvent(&event);
 		}
 
+		// The road point is taken from coarse data; on uneven ground it can lie below the surface. With the
+		// area loaded, put the player on top of whatever is really there. Only ever upwards.
+		void LiftOntoGround(RE::PlayerCharacter* a_player)
+		{
+			auto*       cell = a_player->GetParentCell();
+			auto*       tes = RE::TES::GetSingleton();
+			const auto  pos = a_player->GetPosition();
+			if (!cell || !cell->IsExteriorCell() || !tes) return;
+
+			float ground = -FLT_MAX;
+			if (float land = 0.0f; tes->GetLandHeight(pos, land)) ground = land;
+			// Rocks, stairs, bridges: a ray from just above head height downwards.
+			if (auto* world = cell->GetbhkWorld()) {
+				const float    scale = RE::bhkWorld::GetWorldScale();
+				const float    top = pos.z + 160.0f, bottom = pos.z - 100.0f;
+				RE::bhkPickData pick;
+				pick.rayInput.from = RE::hkVector4(pos.x * scale, pos.y * scale, top * scale, 0.0f);
+				pick.rayInput.to = RE::hkVector4(pos.x * scale, pos.y * scale, bottom * scale, 0.0f);
+				RE::CFilter filter{};
+				a_player->GetCollisionFilterInfo(filter);
+				filter.SetCollisionLayer(RE::COL_LAYER::kCharController);
+				pick.rayInput.filterInfo = filter;
+				const RE::BSReadLockGuard guard(world->worldLock);
+				if (world->PickObject(pick) && pick.rayOutput.HasHit()) {
+					ground = std::max(ground, top + (bottom - top) * pick.rayOutput.hitFraction);
+				}
+			}
+			const float rise = ground + 4.0f - pos.z;
+			if (!(rise > 4.0f) || rise > 600.0f) return;
+			const RE::NiPoint3 up{ pos.x, pos.y, pos.z + rise };
+			a_player->SetPosition(up, true);
+			if (auto* controller = a_player->GetCharController()) {
+				controller->SetLinearVelocityImpl(RE::hkVector4(0.0f, 0.0f, 0.0f, 0.0f));
+				controller->fallStartHeight = up.z;
+				controller->fallTime = 0.0f;
+			}
+			logger::info("The arrival point was {:.0f} units under the ground; lifted the player.", rise);
+		}
+
 		void RunArrival(RE::PlayerCharacter* a_player)
 		{
 			RestoreLanding("arrived");  // only now: a travel camera may aim at it until it lands
 			g_decidedAt = Clock::now();
 			ApplyClock();
+			if (g_trip.redirected) LiftOntoGround(a_player);
+			if (g_trip.seamless) Convoy::Refresh(g_trip.crew);
 			if (g_trip.seamless) SendTravelEnd(std::max(0.0f, g_trip.travelHours));
 			if (!g_trip.encounter.enemies.empty()) {
 				Encounter::BeginImmunity(a_player);
@@ -699,7 +740,7 @@ namespace Travel
 			return std::exchange(g_shown, {});
 		}
 
-		std::optional<MapJourney::Plan> OnMapConfirm(RE::FastTravelConfirmCallback* a_callback, std::uint8_t a_button)
+		std::optional<MapJourney::Plan> OnMapConfirm(RE::FastTravelConfirmCallback* a_callback, std::uint8_t a_button, RE::FormID& a_destination)
 		{
 			constexpr std::uint8_t kYes = 1;
 			if (!a_callback || a_button != kYes || !a_callback->mapMenu) return std::nullopt;
@@ -710,7 +751,8 @@ namespace Travel
 			const std::scoped_lock l{ g_lock };
 			g_shown = {};
 			Evaluate(marker.get(), "Map travel");
-			return BuildJourney(marker->GetFormID());
+			a_destination = marker->GetFormID();
+			return BuildJourney(a_destination);
 		}
 
 		// A held carriage trip that cannot go without a loading screen: let the game travel after all.
@@ -753,7 +795,7 @@ namespace Travel
 			const auto* cell = player ? player->GetParentCell() : nullptr;
 			if (g_state != State::Travelling || g_trip.marker != marker || !cell || cell->IsInteriorCell()) return false;
 			// Seen now, while the player still stands at the carriage.
-			if (!g_trip.encounter.enemies.empty()) g_trip.crew = Convoy::Capture(player);
+			g_trip.crew = Convoy::Capture(player);
 			auto journey = BuildJourney(marker);
 			if (!journey) return false;
 			SKSE::GetTaskInterface()->AddTask([plan = std::move(*journey), marker] {
@@ -838,28 +880,17 @@ namespace Travel
 			{
 				try {
 					if (MapJourney::Active()) return;
-					if (auto journey = OnMapConfirm(a_this, a_button); journey && MapJourney::Begin(a_this->mapMenu, std::move(*journey), Later(a_this, a_button))) return;
+					RE::FormID destination = 0;
+					if (auto journey = OnMapConfirm(a_this, a_button, destination)) {
+						// The map is opened anew for the walk; the confirmation is dropped, and should the
+						// journey not be possible the game is asked to travel there.
+						MapJourney::Open(std::move(*journey), [destination] { TravelByGame(destination); });
+						return;
+					}
 				} catch (const std::exception& e) {
 					logger::error("Map travel hook: {}", e.what());
 				}
 				func(a_this, a_button);
-			}
-			// The held-back confirmation, with the selection it was made for (the camera moved under the cursor).
-			static MapJourney::Proceed Later(RE::FastTravelConfirmCallback* a_this, std::uint8_t a_button)
-			{
-				auto*      map = a_this->mapMenu;
-				auto*      runtime = map->GetRuntimeData();
-				auto*      data = map->GetRuntimeData2();
-				const auto marker = runtime ? runtime->mapMarker : RE::ObjectRefHandle{};
-				const auto selected = data ? data->selectedMarker : -1;
-				return [callback = RE::BSTSmartPointer<RE::FastTravelConfirmCallback>(a_this), a_button, marker, selected] {
-					auto* ui = RE::UI::GetSingleton();
-					auto  open = ui ? ui->GetMenu<RE::MapMenu>() : nullptr;
-					if (!open || open.get() != callback->mapMenu) return;  // the trip stays armed until it times out
-					if (auto* r = open->GetRuntimeData()) r->mapMarker = marker;
-					if (auto* r = open->GetRuntimeData2()) r->selectedMarker = selected;
-					func(callback.get(), a_button);
-				};
 			}
 			static inline REL::Relocation<decltype(thunk)> func;
 		};

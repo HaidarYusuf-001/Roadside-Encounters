@@ -1,3 +1,29 @@
+## 0.9.4 — real zoom, map travel icons, carriage driver
+
+Not yet tested in game.
+
+- **Zoom did nothing below about 150,000 units:** the worldspace limits how low the map camera goes. That limit is now lowered during the journey and put back afterwards; 0.9.3's way of moving the camera was never used by the game. `fMapJourneyViewWidth` is 500 to 60000, default 10000. A value of 500 in an existing INI is now honoured, and on a flat paper map that is very blurry.
+- **Black discs on map travel:** in a map that was already open the game leaves icons undrawn. Map travel now closes the map and opens it again for the journey, as carriage trips do.
+- **Carriage unusable after a trip:** the hired carriage's driver, horse and mod guards are reset after a trip without a loading screen. The cause is a guess; the carriage left at an ambush remains scenery that cannot be hired.
+
+## 0.9.3 — seated departure, ground, sound, icons, closer zoom
+
+Not yet tested in game.
+
+- **Passenger visibly standing up before the map opened:** the map now opens while you are still seated; you are got up behind it, just before being moved.
+- **Arriving half sunk into the ground:** once the area has loaded, the player is lifted onto the surface at the encounter point.
+- **Sounds missing after travel:** the map was closed without the pause it was opened with, so the game never restored the sounds it had muted. The pause is now put back just before closing. This cause is deduced, not observed.
+- **Black discs instead of icons (map travel):** icons the map had not finished drawing are now drawn by the mod. Icons are also larger (`iMapJourneyMarkerScale`, default 160).
+- **Zoom stopping far out:** the game's zoom ends around 150,000 units. The camera is now moved closer directly. `fMapJourneyViewWidth` is 500 to 10000, default 4000; an older, larger value in your INI becomes 10000. The map is made to be seen from high up, so it looks coarser the closer you go.
+
+## 0.9.2 — carriage trips and marker icons
+
+Not yet tested in game.
+
+- **Carriage ambush ended in a loading screen and a broken pose:** 0.9.1 moved the player onto themselves to get them off the seat, which the game carried out after the trip had started and pulled them back. That is removed. A seated player is now asked to get up before the map opens; if they are still sitting at departure, the game's own travel (with a loading screen) is used.
+- **Tilted icons:** the rotation of each icon is now written; before, left-over creation data was read as an angle.
+- **Plain dots and small icons:** only discovered locations and your own pin are shown (no quest markers), and icons take the size of those the game draws.
+
 ## 0.9.1 — walled cities, carriage fixes, new travellers
 
 Not yet tested in game.

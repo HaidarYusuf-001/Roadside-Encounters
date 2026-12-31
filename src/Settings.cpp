@@ -242,7 +242,8 @@ bool Settings::LoadFromIni()
 	whole("Features", "iMapJourneyPathStyle", s.mapJourneyPathStyle, 0, 4);
 	whole("Features", "iMapJourneyIcon", s.mapJourneyIcon, 0, 2);
 	whole("Features", "iMapJourneyPathColor", s.mapJourneyPathColor, 0, 0xFFFFFF);
-	real("Features", "fMapJourneyViewWidth", s.mapJourneyViewWidth, 5000.0f, 250000.0f);
+	whole("Features", "iMapJourneyMarkerScale", s.mapJourneyMarkerScale, 100, 300);
+	real("Features", "fMapJourneyViewWidth", s.mapJourneyViewWidth, 500.0f, 60000.0f);
 
 	flag("Pool", "bAllowHumans", s.allowHumans);
 	flag("Pool", "bAllowAnimals", s.allowAnimals);
@@ -331,6 +332,7 @@ void Settings::Save() const
 	Line(o, "iMapJourneyPathStyle", std::to_string(mapJourneyPathStyle), "road ahead: 0 line, 1 dashes, 2 dots, 3 rings, 4 gold coins");
 	Line(o, "iMapJourneyIcon", std::to_string(mapJourneyIcon), "traveller: 0 arrow, 1 hooded traveller, 2 helm");
 	Line(o, "iMapJourneyPathColor", std::to_string(mapJourneyPathColor), "road colour as a number: red*65536 + green*256 + blue");
+	Line(o, "iMapJourneyMarkerScale", std::to_string(mapJourneyMarkerScale), "map icons during the journey, percent");
 	Line(o, "fMapJourneyViewWidth", Num(mapJourneyViewWidth), "zoom during the journey: game units across the screen, smaller is closer");
 
 	o += "\n[Pool]\n";

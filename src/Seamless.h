@@ -12,6 +12,9 @@ namespace Seamless
 	// Why this trip needs a loading screen; nullptr if it does not (same open worldspace, on foot).
 	[[nodiscard]] const char* Refusal(RE::TESObjectREFR* a_landing);
 
+	// Gets a seated player (carriage) up behind the map. Call until it returns true, then Depart.
+	[[nodiscard]] bool StandUp(RE::MapMenu* a_map);
+
 	// Unpauses the game behind the map and moves the player to the landing reference.
 	void Depart(RE::MapMenu* a_map, RE::ObjectRefHandle a_landing);
 
@@ -29,6 +32,9 @@ namespace Seamless
 
 	// Hands the player back to the game. If the area never loaded, the engine moves them (loading screen).
 	void Finish();
+
+	// Call right before asking the map to close.
+	void Closing(RE::MapMenu* a_map);
 
 	// Drop everything without finishing (a game is being loaded).
 	void Abort();
