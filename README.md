@@ -1,4 +1,4 @@
-# Roadside Encounters 0.9.2
+# Roadside Encounters 0.9.4
 
 An SKSE plugin for Skyrim SE/AE: fast travel (map click or carriage) can be interrupted by enemies on the road.
 
@@ -19,23 +19,11 @@ Otherwise, fast travel behaves as usual.
 
 **Ambushed carriages.** The cart, horse, guards and the driver (not one added by a carriage mod) that stood around you are copied onto the road short of the ambush, and the guards fight. The originals stay in town. The copies are scenery: you cannot hire them. The copies are removed once you are far away. Which objects count as the cart and crew is a guess from their models, names and plugin; the log lists what was found.
 
-**0.9.2 has not been tested in game.**
-
 The three engine patches that keep the unpaused map drawing correctly follow [Skyrim Souls RE](https://github.com/Vermunds/SkyrimSoulsRE) by Vermunds (GPL-3.0-or-later).
 
 **Starting inside a walled city**, the route begins at that city's fast travel point (or its gate).
 
 **With Sky Above**, the camera flies straight to the encounter point without a loading screen, and enemies appear once the camera has landed and you have control again. Trips that Sky Above does not fly (from inside a city or interior, across worldspaces, too far) still use a single loading screen. This was written against the Sky Above 1.2.0 source and has **not been tested in game**.
-
-## What has been checked
-
-| Checked | Not checked yet |
-|---|---|
-| Plugin reader, road database, cache, router, spot and enemy group selection: automated tests with mock plugin files | **Never compiled with MSVC or linked into a DLL** |
-| All files type-check against the CommonLibSSE-NG v22.4.0 headers (with clang) | **Never run in game** |
-| | The database has never been built from `Skyrim.esm` or a real load order |
-
-Treat this as a test version and follow the test order below.
 
 ## Build
 
