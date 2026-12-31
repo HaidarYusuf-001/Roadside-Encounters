@@ -39,7 +39,11 @@ namespace Convoy
 
 	// Puts the copies on the road, at the first of a_spots (best first) where nothing is in the way; the
 	// guards among them attack a_enemies.
-	void Place(const Crew& a_crew, const std::vector<Spot>& a_spots, const std::vector<RE::ObjectRefHandle>& a_enemies);
+	void Place(const Crew& a_crew, const std::vector<Spot>& a_spots, const std::vector<RE::ObjectRefHandle>& a_enemies,
+		RE::FormID a_destination);
+
+	// Activating one of the copies after the fight offers to carry on to the destination; a_continue does it.
+	void Install(void (*a_continue)(RE::FormID a_destination));
 
 	// After a trip without a loading screen: the carriage that was hired never got the reset a loading
 	// screen gives it, and its driver can be left unable to talk or to take the reins again.

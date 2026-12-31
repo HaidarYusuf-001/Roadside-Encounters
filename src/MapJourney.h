@@ -13,8 +13,9 @@ namespace MapJourney
 		std::size_t               stop{ 0 };   // index where the marker stops (the destination or the encounter point)
 		RE::FormID                world{ 0 };  // worldspace the path lies in; the map must be showing it
 		bool                      encounter{ false };
+		bool                      carriage{ false };  // a hired cart: drawn as one
 		float                     seconds{ 8.0f };
-		float                     viewWidth{ 25000.0f };  // fixed zoom: game units across the screen
+		float                     viewWidth{ 70000.0f };  // fixed zoom: game units across the screen
 
 		// Travel without a loading screen: where to put the player, and what to run after arriving.
 		bool                seamless{ false };

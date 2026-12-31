@@ -1,3 +1,22 @@
+## 0.9.6 — steady zoom, eight directions, carrying on after an ambush
+
+Not yet tested in game.
+
+- **Zoom jumping in and out (carriage), or stuck far out after zooming all the way out:** the journey no longer uses the map's zoom at all. The camera is placed directly, so the zoom you left the map at does not matter. The 0.9.4/0.9.5 change to the worldspace's camera limits is gone.
+- **Zoom range:** `fMapJourneyViewWidth` is now 55000 to 150000, default 70000. An older value in your INI is raised to 55000.
+- **Figures face eight directions**, so roads running north or south no longer look like sliding. The carriage's horse trots and its wheels turn; the viking is not animated.
+- **Ambushed carriage:** after the fight, activate the copied driver or horse and choose Yes to carry on to your destination (with a loading screen, no second encounter). Applies to ambushes that happen from this version on.
+
+## 0.9.5 — smoother start, cursor, bridges, new figures
+
+Not yet tested in game.
+
+- **Stutter as the walk started:** the player is now moved as soon as the map is up, and the walk begins only when the area has loaded. Expect a short wait on a still map.
+- **Zoom still not working in 0.9.4** (the log showed the camera resting at the map's original lowest height): the limit is now lowered before the map opens. Small `fMapJourneyViewWidth` values will really be close now; on a flat paper map try 20000 to 40000 first.
+- **Mouse pointer** is hidden during the journey.
+- **Sinking on arched bridges and uneven ground:** the surface check now runs after every trip without a loading screen, not only ambushes, and once more shortly after.
+- **Figures:** the traveller is a viking figurine with axe and shield; carriage trips show a horse, cart and driver. Neither is animated.
+
 ## 0.9.4 — real zoom, map travel icons, carriage driver
 
 Not yet tested in game.

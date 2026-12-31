@@ -644,8 +644,8 @@ namespace Travel
 			source->SendEvent(&event);
 		}
 
-		// The road point is taken from coarse data; on uneven ground it can lie below the surface. With the
-		// area loaded, put the player on top of whatever is really there. Only ever upwards.
+		// Road points come from coarse data, and a landing can sit at the foot of an arched bridge or on
+		// uneven ground: with the area loaded, put the player on top of whatever is really there. Only upwards.
 		void LiftOntoGround(RE::PlayerCharacter* a_player)
 		{
 			auto*       cell = a_player->GetParentCell();
@@ -655,24 +655,29 @@ namespace Travel
 
 			float ground = -FLT_MAX;
 			if (float land = 0.0f; tes->GetLandHeight(pos, land)) ground = land;
-			// Rocks, stairs, bridges: a ray from just above head height downwards.
+			// Rocks, stairs, bridges: rays downwards from within the body (higher up they would find roofs
+			// and arches), at the feet and round them, as a slope is higher on one side.
 			if (auto* world = cell->GetbhkWorld()) {
-				const float    scale = RE::bhkWorld::GetWorldScale();
-				const float    top = pos.z + 160.0f, bottom = pos.z - 100.0f;
-				RE::bhkPickData pick;
-				pick.rayInput.from = RE::hkVector4(pos.x * scale, pos.y * scale, top * scale, 0.0f);
-				pick.rayInput.to = RE::hkVector4(pos.x * scale, pos.y * scale, bottom * scale, 0.0f);
+				const float scale = RE::bhkWorld::GetWorldScale();
+				const float top = pos.z + 120.0f, bottom = pos.z - 100.0f;
 				RE::CFilter filter{};
 				a_player->GetCollisionFilterInfo(filter);
 				filter.SetCollisionLayer(RE::COL_LAYER::kCharController);
-				pick.rayInput.filterInfo = filter;
+				const std::array<std::pair<float, float>, 5> around{ { { 0.0f, 0.0f }, { 28.0f, 0.0f }, { -28.0f, 0.0f }, { 0.0f, 28.0f }, { 0.0f, -28.0f } } };
 				const RE::BSReadLockGuard guard(world->worldLock);
-				if (world->PickObject(pick) && pick.rayOutput.HasHit()) {
-					ground = std::max(ground, top + (bottom - top) * pick.rayOutput.hitFraction);
+				for (const auto& [dx, dy] : around) {
+					RE::bhkPickData pick;
+					pick.rayInput.from = RE::hkVector4((pos.x + dx) * scale, (pos.y + dy) * scale, top * scale, 0.0f);
+					pick.rayInput.to = RE::hkVector4((pos.x + dx) * scale, (pos.y + dy) * scale, bottom * scale, 0.0f);
+					pick.rayInput.filterInfo = filter;
+					if (world->PickObject(pick) && pick.rayOutput.HasHit()) {
+						ground = std::max(ground, top + (bottom - top) * pick.rayOutput.hitFraction);
+					}
 				}
 			}
 			const float rise = ground + 4.0f - pos.z;
-			if (!(rise > 4.0f) || rise > 600.0f) return;
+			logger::info("Ground check: the surface is {:.0f} units above the player's feet.", rise - 4.0f);
+			if (!(rise > 6.0f) || rise > 150.0f) return;
 			const RE::NiPoint3 up{ pos.x, pos.y, pos.z + rise };
 			a_player->SetPosition(up, true);
 			if (auto* controller = a_player->GetCharController()) {
@@ -680,7 +685,24 @@ namespace Travel
 				controller->fallStartHeight = up.z;
 				controller->fallTime = 0.0f;
 			}
-			logger::info("The arrival point was {:.0f} units under the ground; lifted the player.", rise);
+			logger::info("Lifted the player onto the surface ({:.0f} units).", rise);
+		}
+
+		// Collision can settle a moment after the arrival: look once more when the map is gone.
+		struct Recheck
+		{
+			Clock::time_point due{};
+			RE::NiPoint3      pos{};
+		};
+		std::optional<Recheck> g_recheck;
+
+		void CheckGroundAgain(RE::PlayerCharacter* a_player)
+		{
+			if (!g_recheck || MapJourney::Active()) return;
+			if (Clock::now() < g_recheck->due) return;
+			// Not if the player has already walked off.
+			if (Dist2D(a_player->GetPosition(), g_recheck->pos) < 100.0f) LiftOntoGround(a_player);
+			g_recheck.reset();
 		}
 
 		void RunArrival(RE::PlayerCharacter* a_player)
@@ -688,14 +710,17 @@ namespace Travel
 			RestoreLanding("arrived");  // only now: a travel camera may aim at it until it lands
 			g_decidedAt = Clock::now();
 			ApplyClock();
-			if (g_trip.redirected) LiftOntoGround(a_player);
+			if (g_trip.redirected || g_trip.seamless) {
+				LiftOntoGround(a_player);
+				g_recheck = Recheck{ Clock::now() + std::chrono::milliseconds(2500), a_player->GetPosition() };
+			}
 			if (g_trip.seamless) Convoy::Refresh(g_trip.crew);
 			if (g_trip.seamless) SendTravelEnd(std::max(0.0f, g_trip.travelHours));
 			if (!g_trip.encounter.enemies.empty()) {
 				Encounter::BeginImmunity(a_player);
 				const int spawned = Encounter::Spawn(a_player, g_trip.encounter);
 				Report(std::format("Encounter: {} of {} enemies appeared.", spawned, g_trip.encounter.enemies.size()));
-				Convoy::Place(g_trip.crew, g_trip.cartSpots, Encounter::Spawned());
+				Convoy::Place(g_trip.crew, g_trip.cartSpots, Encounter::Spawned(), g_trip.marker);
 				if (spawned > 0) Hud(g_trip.place.empty() ? std::string("Encounter on the road!") : std::format("Encounter near {}!", g_trip.place));
 			}
 			g_trip = Trip{};
@@ -772,6 +797,21 @@ namespace Travel
 			});
 		}
 
+		// From the scene of an ambush to where the carriage was going. That part of the road was rolled
+		// already: nothing new is decided for it.
+		void ContinueCarriage(RE::FormID a_destination)
+		{
+			auto* ref = RE::TESForm::LookupByID<RE::TESObjectREFR>(a_destination);
+			if (!ref) return;
+			{
+				const std::scoped_lock l{ g_lock };
+				if (g_state != State::Idle) return;
+				MarkDecided(ref, LandingReference(ref));
+			}
+			logger::info("Carriage: carrying on to {:08X}.", a_destination);
+			TravelByGame(a_destination);
+		}
+
 		// True if the script's call is to be swallowed: the map journey does the travelling.
 		bool OnScriptTravel(RE::TESObjectREFR* a_destination)
 		{
@@ -798,6 +838,7 @@ namespace Travel
 			g_trip.crew = Convoy::Capture(player);
 			auto journey = BuildJourney(marker);
 			if (!journey) return false;
+			journey->carriage = !g_trip.crew.items.empty();
 			SKSE::GetTaskInterface()->AddTask([plan = std::move(*journey), marker] {
 				MapJourney::Open(plan, [marker] { TravelByGame(marker); });
 			});
@@ -836,6 +877,7 @@ namespace Travel
 			Encounter::Tick(a_player);
 			Convoy::Tick(a_player);
 			MapJourney::Poll();
+			CheckGroundAgain(a_player);
 
 			auto*       ui = RE::UI::GetSingleton();
 			const bool  loading = ui && ui->IsMenuOpen(RE::LoadingMenu::MENU_NAME);
@@ -989,6 +1031,7 @@ namespace Travel
 			InstallConfirmHook();
 			InstallScriptHook();
 			MapJourney::Install();
+			Convoy::Install(ContinueCarriage);
 			Seamless::Install();
 		}
 

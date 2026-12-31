@@ -1,4 +1,5 @@
 #include "Convoy.h"
+#include "Settings.h"
 
 namespace Convoy
 {
@@ -7,6 +8,7 @@ namespace Convoy
 		using Clock = std::chrono::steady_clock;
 
 		constexpr std::uint32_t kRecord = 'CRWD';
+		constexpr std::uint32_t kDestinationRecord = 'CRWE';
 		constexpr RE::FormID    kHorseRace = 0x000131FD;  // Skyrim.esm
 		constexpr float         kCartSearch = 2500.0f;    // from the player
 		constexpr float         kRemoveDistance = 15000.0f;
@@ -27,6 +29,67 @@ namespace Convoy
 		};
 		std::vector<Waiting>             g_waiting;
 		std::vector<RE::ObjectRefHandle> g_enemies;
+		RE::FormID                       g_destination{ 0 };  // where the ambushed carriage was going
+		bool                             g_asking{ false };
+		void (*g_continue)(RE::FormID){ nullptr };
+
+		class ContinueAnswer : public RE::IMessageBoxCallback
+		{
+		public:
+			explicit ContinueAnswer(RE::FormID a_destination) :
+				destination(a_destination) {}
+
+			void operator()(std::uint8_t a_button) override
+			{
+				g_asking = false;
+				// Only if this is still the same trip (nothing was loaded in between).
+				if (a_button != 0 || !g_continue || destination != g_destination) return;
+				SKSE::GetTaskInterface()->AddTask([to = destination] { g_continue(to); });
+			}
+
+			RE::FormID destination;
+		};
+
+		void AskToContinue()
+		{
+			if (g_asking || !g_destination) return;
+			const auto* player = RE::PlayerCharacter::GetSingleton();
+			auto*       target = RE::TESForm::LookupByID<RE::TESObjectREFR>(g_destination);
+			if (!player || !target) return;
+			if (player->IsInCombat()) {
+				RE::SendHUDMessage::ShowHUDMessage("Not now: finish the fight first.");
+				return;
+			}
+			const char* name = nullptr;
+			if (auto* extra = target->extraList.GetByType<RE::ExtraMapMarker>(); extra && extra->mapData) name = extra->mapData->locationName.GetFullName();
+			if (!name || !*name) name = target->GetDisplayFullName();
+			auto* box = RE::UIMessageDataFactory::Create<RE::MessageBoxData>();
+			if (!box) return;
+			const auto text = name && *name ? std::format("Carry on to {}?", name) : std::string("Carry on to your destination?");
+			box->bodyText = text.c_str();
+			box->buttonText.push_back(RE::BSString("Yes"));
+			box->buttonText.push_back(RE::BSString("Not yet"));
+			box->cancelButtonIndex = 1;
+			box->callback = RE::make_smart<ContinueAnswer>(g_destination);
+			g_asking = true;
+			RE::MessageBoxMenu::QueueMessage(box);
+		}
+
+		class ActivateSink : public RE::BSTEventSink<RE::TESActivateEvent>
+		{
+		public:
+			RE::BSEventNotifyControl ProcessEvent(const RE::TESActivateEvent* a_event, RE::BSTEventSource<RE::TESActivateEvent>*) override
+			{
+				if (a_event && a_event->objectActivated && a_event->actionRef && a_event->actionRef->IsPlayerRef()) {
+					const auto id = a_event->objectActivated->GetFormID();
+					if (std::ranges::any_of(g_made, [id](const Made& m) { return m.ref == id; })) {
+						logger::info("Carriage: a copy at the ambush was activated.");
+						SKSE::GetTaskInterface()->AddTask([] { AskToContinue(); });
+					}
+				}
+				return RE::BSEventNotifyControl::kContinue;
+			}
+		};
 
 		std::string Lower(const char* a_text)
 		{
@@ -182,7 +245,8 @@ namespace Convoy
 		return crew;
 	}
 
-	void Place(const Crew& a_crew, const std::vector<Spot>& a_spots, const std::vector<RE::ObjectRefHandle>& a_enemies)
+	void Place(const Crew& a_crew, const std::vector<Spot>& a_spots, const std::vector<RE::ObjectRefHandle>& a_enemies,
+		RE::FormID a_destination)
 	{
 		auto* tes = RE::TES::GetSingleton();
 		auto* data = RE::TESDataHandler::GetSingleton();
@@ -213,6 +277,7 @@ namespace Convoy
 		const float a_heading = spot.heading;
 
 		g_enemies = a_enemies;
+		g_destination = a_destination;
 		const float s = std::sin(a_heading), c = std::cos(a_heading);
 		int         placed = 0, slot = 0;
 		for (const auto& item : a_crew.items) {
@@ -234,13 +299,14 @@ namespace Convoy
 				RE::ObjectRefHandle{}, false, true);
 			const auto ref = handle.get();
 			if (!ref) continue;
-			ref->SetActivationBlocked(true);  // scenery: there is nobody to hire here
+			ref->SetActivationBlocked(true);  // no hiring here; activating offers to carry on
 			const auto now = Clock::now();
 			g_made.push_back({ ref->GetFormID(), pos });
 			g_waiting.push_back({ handle, item.kind, now + std::chrono::milliseconds(2000), now + std::chrono::seconds(20) });
 			++placed;
 		}
 		logger::info("Carriage: left {} of {} thing(s) near ({:.0f}, {:.0f}).", placed, a_crew.items.size(), a_position.x, a_position.y);
+		if (placed && Settings::Get().notify) RE::SendHUDMessage::ShowHUDMessage("After the fight, speak to the driver or the horse to carry on.");
 	}
 
 	void Refresh(const Crew& a_crew)
@@ -303,10 +369,24 @@ namespace Convoy
 		logger::info("Carriage: the copies left at an ambush were removed.");
 		g_made.clear();
 		g_waiting.clear();
+		g_destination = 0;
+	}
+
+	void Install(void (*a_continue)(RE::FormID))
+	{
+		g_continue = a_continue;
+		static ActivateSink sink;
+		static bool         added = false;
+		if (auto* holder = RE::ScriptEventSourceHolder::GetSingleton(); holder && !added) {
+			holder->AddEventSink<RE::TESActivateEvent>(&sink);
+			added = true;
+		}
 	}
 
 	void Revert()
 	{
+		g_destination = 0;
+		g_asking = false;
 		g_made.clear();
 		g_waiting.clear();
 		g_enemies.clear();
@@ -318,10 +398,16 @@ namespace Convoy
 		const auto count = static_cast<std::uint32_t>(g_made.size());
 		a_intfc->WriteRecordData(count);
 		for (const auto& made : g_made) a_intfc->WriteRecordData(made);
+		if (g_destination && a_intfc->OpenRecord(kDestinationRecord, 1)) a_intfc->WriteRecordData(g_destination);
 	}
 
 	bool Load(SKSE::SerializationInterface* a_intfc, std::uint32_t a_type, std::uint32_t a_length)
 	{
+		if (a_type == kDestinationRecord) {
+			RE::FormID saved = 0;
+			if (a_length >= sizeof(saved) && a_intfc->ReadRecordData(saved) == sizeof(saved) && !a_intfc->ResolveFormID(saved, g_destination)) g_destination = 0;
+			return true;
+		}
 		if (a_type != kRecord) return false;
 		std::uint32_t count = 0;
 		if (a_length < sizeof(count)) return true;

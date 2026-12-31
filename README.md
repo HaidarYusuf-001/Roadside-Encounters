@@ -11,13 +11,13 @@ An SKSE plugin for Skyrim SE/AE: fast travel (map click or carriage) can be inte
 
 Otherwise, fast travel behaves as usual.
 
-**Animated journey (optional, off by default).** After you confirm map travel, or hire a carriage, the map stays open (or opens), zooms in to a fixed level (`fMapJourneyViewWidth`, 500 to 60000), and a traveller walks the road with the camera following. The road ahead is drawn and disappears as it is walked. It takes 5 to 15 seconds by default. Press Esc, Tab, E, Enter, Space, click, A or B to skip. Not available with Sky Above. Choose the look of the road (`iMapJourneyPathStyle`) and the traveller (`iMapJourneyIcon`) in the menu or the INI.
+**Animated journey (optional, off by default).** After you confirm map travel, or hire a carriage, the map stays open (or opens), zooms in to a fixed level (`fMapJourneyViewWidth`, 55000 to 150000, whatever zoom you left the map at), and a figure facing the way it goes (eight directions) walks the road with the camera following. The road ahead is drawn and disappears as it is walked. It takes 5 to 15 seconds by default. Press Esc, Tab, E, Enter, Space, click, A or B to skip. Not available with Sky Above. Choose the look of the road (`iMapJourneyPathStyle`) and the traveller (`iMapJourneyIcon`) in the menu or the INI.
 
 **No loading screen.** Part of the journey: the game is unpaused behind the map while the destination loads, then paused again until the map closes. If it has not loaded after 25 seconds, the game's ordinary move (with a loading screen) is used. Enemies are placed while the screen is black, then it fades in. It needs Skyrim 1.6.1130 or newer, or Skyrim Souls RE. The ordinary loading screen is still used when you are mounted, indoors, or travelling into or out of a walled city or another worldspace.
 
 **Marker icons** are moved with the camera. Where the game's own drawing can be matched it is used; otherwise the mod's projection places them.
 
-**Ambushed carriages.** The cart, horse, guards and the driver (not one added by a carriage mod) that stood around you are copied onto the road short of the ambush, and the guards fight. The originals stay in town. The copies are scenery: you cannot hire them. The copies are removed once you are far away. Which objects count as the cart and crew is a guess from their models, names and plugin; the log lists what was found.
+**Ambushed carriages.** The cart, horse, guards and the driver (not one added by a carriage mod) that stood around you are copied onto the road short of the ambush, and the guards fight. The originals stay in town. The copies cannot be hired: after the fight, activate the copied driver or horse to carry on to your destination (the ordinary way, with a loading screen). The copies are removed once you are far away. Which objects count as the cart and crew is a guess from their models, names and plugin; the log lists what was found.
 
 **0.9.2 has not been tested in game.**
 
@@ -88,7 +88,7 @@ If something goes wrong, turn on *Trace travel events* and *Detailed log*, repea
 | Dragons | off |
 | Giants | off |
 | Passive wildlife (fish, mudcrabs, horkers, mammoths, foxes, deer, livestock...) | never spawned |
-| Animated journey on the map | off; 5 to 15 seconds, 25,000 units across the screen, dashed road, hooded traveller |
+| Animated journey on the map | off; 5 to 15 seconds, 70,000 units across the screen, dashed road, viking figurine |
 
 ## Details
 

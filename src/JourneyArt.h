@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <functional>
 #include <initializer_list>
 #include <vector>
 
@@ -32,7 +33,8 @@ namespace Art
 		kArrow,
 		kAdventurer,
 		kHelm,
-		kIcons
+		kIcons,
+		kCarriage = kIcons  // not a choice: shown on hired carriage trips
 	};
 
 	constexpr std::uint32_t kInk = 0x1A140C;
@@ -40,6 +42,11 @@ namespace Art
 	constexpr std::uint32_t kIvory = 0xF0EDE4;  // the white of the map's own player marker
 	constexpr std::uint32_t kGrey = 0xA8A59E;
 	constexpr std::uint32_t kDark = 0x4A4843;
+	constexpr std::uint32_t kLeather = 0x8A5A32;
+	constexpr std::uint32_t kLeatherDark = 0x5A3A20;
+	constexpr std::uint32_t kSkin = 0xE2B78C;
+	constexpr std::uint32_t kHair = 0xB0682C;
+	constexpr std::uint32_t kSteel = 0xC9CDD1;
 	constexpr float         kTau = 6.2831853f;
 
 	template <class Canvas>
@@ -205,48 +212,11 @@ namespace Art
 			f.c.EndFill();
 		}
 
-		// A hooded traveller with a staff, walking on a figurine stand. Lit from the front, shaded behind.
-		template <class Canvas>
-		void Adventurer(Figure<Canvas> f, float t)
-		{
-			const float s = std::sin(t * 7.0f), k = std::cos(t * 7.0f);
-			const float bob = -0.18f * std::fabs(k);
-			const float sway = 0.25f * std::sin(t * 7.0f - 1.0f);
-			// the stand: a disc with a visible edge
-			Oval(f, kDark, 0.0f, 3.55f, 2.5f, 0.8f);
-			Oval(f, kGrey, 0.0f, 3.2f, 2.5f, 0.8f);
-			// far leg
-			f.Limb(kDark, 0.7f, { { -0.2f, 1.0f + bob }, { -0.3f - 0.6f * s, 2.0f }, { -0.3f - 1.1f * s, 3.05f - 0.4f * std::max(0.0f, -k) } });
-			// cloak
-			f.Shape(kGrey, { { -0.5f, -1.6f + bob }, { 0.4f, -1.5f + bob }, { 0.1f, 0.4f + bob }, { -0.6f, 2.0f + bob }, { -1.5f - sway, 2.3f + bob },
-				{ -2.2f - sway, 1.8f + bob }, { -1.6f, 0.0f + bob }, { -1.1f, -1.2f + bob } });
-			// near leg and boot
-			const float foot = 0.2f + 1.1f * s, lift = 3.05f - 0.4f * std::max(0.0f, k);
-			f.Limb(kIvory, 0.75f, { { 0.2f, 1.0f + bob }, { 0.3f + 0.6f * s, 2.0f }, { foot, lift } });
-			f.Limb(kDark, 0.5f, { { foot - 0.1f, lift }, { foot + 0.55f, lift } });
-			// tunic and belt
-			f.Shape(kIvory, { { -0.6f, -1.4f + bob }, { 0.7f, -1.4f + bob }, { 0.95f, 0.2f + bob }, { 1.1f, 1.4f + bob }, { -0.7f, 1.4f + bob },
-				{ -0.75f, 0.0f + bob } });
-			f.Limb(kDark, 0.3f, { { -0.7f, 0.35f + bob }, { 0.95f, 0.35f + bob } });
-			// hood and face
-			const float hy = -2.35f + bob;
-			f.Shape(kIvory, { { -0.9f, hy + 1.0f }, { -1.15f, hy - 0.1f }, { -0.6f, hy - 1.05f }, { 0.35f, hy - 1.2f }, { 1.05f, hy - 0.6f },
-				{ 1.25f, hy + 0.3f }, { 0.8f, hy + 1.05f }, { 0.0f, hy + 1.2f } });
-			f.Shape(kDark, { { 0.2f, hy - 0.65f }, { 0.85f, hy - 0.35f }, { 1.0f, hy + 0.3f }, { 0.6f, hy + 0.8f }, { 0.1f, hy + 0.55f },
-				{ -0.05f, hy - 0.1f } }, 0.12f);
-			f.Dot(kIvory, 0.62f, hy + 0.0f, 0.13f, 0.0f);
-			// staff and the arm that swings it
-			const float hand = 1.8f + 0.35f * s;
-			f.Limb(kGrey, 0.22f, { { hand - 0.35f - 0.3f * s, -2.4f + bob }, { hand + 0.45f + 0.3f * s, 3.0f } });
-			f.Limb(kIvory, 0.6f, { { 0.3f, -0.9f + bob }, { 0.9f + 0.2f * s, 0.1f + bob }, { hand, -0.1f + bob } });
-			f.Dot(kIvory, hand, -0.1f + bob, 0.32f);
-		}
-
 		// An iron helm with a spectacle guard, after the old northern finds: a plain round cap, no horns.
 		template <class Canvas>
 		void Helm(Figure<Canvas> f, float t)
 		{
-			const float bob = -0.3f * std::fabs(std::sin(t * 7.0f));
+			const float bob = 0.0f * t;
 			auto        y = [&](float a_y) { return a_y + bob; };
 			// the shadow it hovers over
 			Oval(f, kDark, 0.0f, 2.9f, 1.8f, 0.45f);
@@ -271,16 +241,294 @@ namespace Art
 		}
 	}
 
-	// a_at is the point on the road; a_dx, a_dy the direction of travel on screen. a_turn is -1 facing left,
-	// +1 facing right, and passes smoothly between them, so a figure turns round instead of flipping.
-	template <class Canvas>
-	void Traveller(Canvas& c, int a_icon, Pt a_at, float a_dx, float a_dy, float a_turn, float u, float a_time)
+	namespace Detail
 	{
-		if (a_icon == kAdventurer || a_icon == kHelm) {
-			const float face = (a_turn < 0.0f ? -1.0f : 1.0f) * std::clamp(std::fabs(a_turn), 0.3f, 1.0f);
-			const Detail::Figure<Canvas> figure{ c, { a_at.x, a_at.y - u * 3.0f }, u, a_icon == kHelm ? 1.0f : face };
-			if (a_icon == kHelm) Detail::Helm(figure, a_time);
-			else Detail::Adventurer(figure, a_time);
+		// A figure built in three dimensions, so that it can face any of eight ways. x is to its right, y ahead,
+		// z up. It is seen from a little above; parts are painted from the farthest to the nearest.
+		struct V
+		{
+			float x{ 0 }, y{ 0 }, z{ 0 };
+		};
+
+		template <class Canvas>
+		struct Model
+		{
+			Canvas& c;
+			Pt      at;  // where the feet are
+			float   u;
+			float   sine, cosine;  // of the heading: 0 away from the viewer, clockwise
+			std::vector<std::pair<float, std::function<void()>>> parts;
+
+			float Away(const V& p) const { return -p.x * sine + p.y * cosine; }
+			float Near(const V& p) const { return -Away(p) * 0.87f + p.z * 0.5f; }
+			Pt    P(const V& p) const { return { at.x + (p.x * cosine + p.y * sine) * u, at.y - (p.z * 0.87f + Away(p) * 0.5f) * u }; }
+
+			void Path(const std::vector<V>& a_points, bool a_close) const
+			{
+				for (std::size_t i = 0; i < a_points.size(); ++i) {
+					const auto q = P(a_points[i]);
+					if (i == 0) c.Move(q.x, q.y);
+					else c.Line(q.x, q.y);
+				}
+				if (a_close && !a_points.empty()) {
+					const auto q = P(a_points.front());
+					c.Line(q.x, q.y);
+				}
+			}
+			// A thick coloured stroke with a dark edge.
+			void Stroke(std::uint32_t a_color, float a_width, const std::vector<V>& a_points) const
+			{
+				for (const auto& [color, width] : { std::pair{ kInk, a_width + 0.32f }, std::pair{ a_color, a_width } }) {
+					c.Style(u * width, color, 100.0f);
+					Path(a_points, false);
+				}
+			}
+			void Fill(std::uint32_t a_color, const std::vector<V>& a_points, float a_edge = 0.18f) const
+			{
+				c.Style(u * a_edge, kInk, 100.0f);
+				c.Fill(a_color, 100.0f);
+				Path(a_points, true);
+				c.EndFill();
+			}
+			void Disc(std::uint32_t a_color, const V& a_centre, float a_radius, float a_edge = 0.18f) const
+			{
+				c.Style(u * a_edge, kInk, 100.0f);
+				c.Fill(a_color, 100.0f);
+				Circle(c, P(a_centre), u * a_radius, 12);
+				c.EndFill();
+			}
+
+			static float Depth(const Model& a_model, const std::vector<V>& a_points)
+			{
+				float sum = 0.0f;
+				for (const auto& p : a_points) sum += a_model.Near(p);
+				return a_points.empty() ? 0.0f : sum / static_cast<float>(a_points.size());
+			}
+			void Add(float a_depth, std::function<void()> a_draw) { parts.emplace_back(a_depth, std::move(a_draw)); }
+			void Tube(std::uint32_t a_color, float a_width, std::vector<V> a_points, float a_bias = 0.0f)
+			{
+				const float depth = Depth(*this, a_points) + a_bias;
+				Add(depth, [this, a_color, a_width, points = std::move(a_points)] { Stroke(a_color, a_width, points); });
+			}
+			void Panel(std::uint32_t a_color, std::vector<V> a_points, float a_bias = 0.0f)
+			{
+				const float depth = Depth(*this, a_points) + a_bias;
+				Add(depth, [this, a_color, points = std::move(a_points)] { Fill(a_color, points); });
+			}
+			void Ball(std::uint32_t a_color, const V& a_centre, float a_radius, float a_bias = 0.0f)
+			{
+				Add(Near(a_centre) + a_bias, [this, a_color, a_centre, a_radius] { Disc(a_color, a_centre, a_radius); });
+			}
+			void Paint()
+			{
+				std::stable_sort(parts.begin(), parts.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
+				for (const auto& [depth, draw] : parts) draw();
+				parts.clear();
+			}
+		};
+
+		// A flat ring on the ground.
+		inline std::vector<V> Ring(float rx, float ry, float z, int a_sides = 18)
+		{
+			std::vector<V> out;
+			for (int i = 0; i < a_sides; ++i) {
+				const float a = kTau * static_cast<float>(i) / static_cast<float>(a_sides);
+				out.push_back({ rx * std::cos(a), ry * std::sin(a), z });
+			}
+			return out;
+		}
+
+		// A northern warrior as a standing figurine: axe in the right hand, round shield on the left arm.
+		template <class Canvas>
+		void Viking(Model<Canvas>& m)
+		{
+			// the stand: a disc with a visible edge
+			m.Fill(kDark, Ring(2.3f, 2.3f, -0.45f), 0.2f);
+			m.Fill(kGrey, Ring(2.3f, 2.3f, 0.0f), 0.2f);
+			for (const float side : { -1.0f, 1.0f }) {
+				m.Tube(kLeatherDark, 0.8f, { { side * 0.5f, 0.0f, 2.4f }, { side * 0.65f, 0.0f, 1.0f } });
+				m.Tube(kLeather, 0.95f, { { side * 0.65f, 0.0f, 0.95f }, { side * 0.68f, 0.05f, 0.35f }, { side * 0.7f, 0.5f, 0.25f } });
+				m.Tube(kIvory, 0.3f, { { side * 0.3f, 0.0f, 1.15f }, { side * 1.0f, 0.0f, 1.15f } }, 0.2f);
+			}
+			m.Tube(kLeatherDark, 1.9f, { { 0.0f, 0.0f, 2.45f }, { 0.0f, 0.0f, 2.75f } });
+			m.Tube(kLeather, 2.0f, { { 0.0f, 0.0f, 3.0f }, { 0.0f, 0.0f, 3.9f } }, 0.05f);
+			// the belt: only the half that can be seen
+			{
+				std::vector<V> front;
+				for (const auto& p : Ring(1.02f, 0.95f, 2.75f, 24)) {
+					if (m.Away(p) <= 0.2f) front.push_back(p);
+				}
+				std::sort(front.begin(), front.end(), [&](const V& a, const V& b) { return m.P(a).x < m.P(b).x; });
+				m.Add(m.Near({ 0.0f, 0.0f, 3.2f }) + 0.2f, [&m, front] { m.Stroke(kInk, 0.3f, front); });
+			}
+			m.Ball(kSteel, { 0.0f, 1.05f, 2.75f }, 0.28f, 0.3f);
+			m.Tube(kLeatherDark, 0.24f, { { -0.75f, 0.9f, 3.9f }, { 0.65f, 0.95f, 2.95f } }, 0.1f);
+			m.Tube(kGrey, 0.6f, { { -1.15f, 0.0f, 4.05f }, { -0.6f, 0.65f, 4.15f }, { 0.6f, 0.65f, 4.15f }, { 1.15f, 0.0f, 4.05f },
+				{ 0.6f, -0.65f, 4.15f }, { -0.6f, -0.65f, 4.15f }, { -1.15f, 0.0f, 4.05f } }, 0.45f);
+			// the axe arm
+			m.Tube(kSkin, 0.55f, { { 1.15f, 0.0f, 3.95f }, { 1.8f, 0.1f, 3.15f }, { 1.95f, 0.6f, 2.9f } }, 0.1f);
+			m.Tube(kLeather, 0.65f, { { 1.83f, 0.2f, 3.08f }, { 1.93f, 0.5f, 2.94f } }, 0.15f);
+			m.Tube(kLeatherDark, 0.28f, { { 1.98f, 0.65f, 1.3f }, { 1.98f, 0.65f, 5.5f } }, 0.2f);
+			m.Panel(kSteel, { { 2.0f, 0.68f, 5.45f }, { 2.6f, 1.28f, 5.9f }, { 3.0f, 1.68f, 5.15f }, { 2.9f, 1.58f, 4.4f }, { 2.0f, 0.68f, 4.75f } }, 0.3f);
+			m.Ball(kSkin, { 1.98f, 0.65f, 2.9f }, 0.34f, 0.35f);
+			// the shield arm
+			m.Tube(kSkin, 0.55f, { { -1.15f, 0.0f, 3.95f }, { -1.7f, 0.2f, 3.1f }, { -1.75f, 0.5f, 3.0f } });
+			{
+				const V    centre{ -1.85f, 0.55f, 2.95f };
+				const auto disc = [centre](float r) {
+					std::vector<V> out;
+					for (int i = 0; i < 16; ++i) {
+						const float a = kTau * static_cast<float>(i) / 16.0f;
+						out.push_back({ centre.x + 0.75f * r * std::cos(a), centre.y + 0.66f * r * std::cos(a), centre.z + r * std::sin(a) });
+					}
+					return out;
+				};
+				const bool front = m.Away({ -0.66f, 0.75f, 0.0f }) < 0.0f;
+				m.Add(m.Near(centre) + (front ? 0.6f : -0.1f), [&m, centre, disc, front] {
+					m.Fill(kSteel, disc(1.4f), 0.22f);
+					m.Fill(front ? kLeather : kLeatherDark, disc(1.12f), 0.12f);
+					if (front) {
+						for (const float x : { -0.5f, 0.5f }) {
+							m.Stroke(kLeatherDark, 0.05f, { { centre.x + 0.75f * x, centre.y + 0.66f * x, centre.z - 0.85f },
+								{ centre.x + 0.75f * x, centre.y + 0.66f * x, centre.z + 0.85f } });
+						}
+						m.Disc(kSteel, centre, 0.42f);
+					}
+				});
+			}
+			// head, beard and a plain round helmet with a nose guard
+			const V head{ 0.0f, 0.0f, 5.05f };
+			m.Add(m.Near(head) + 0.9f, [&m, head] {
+				const auto seen = [&](const V& p) { return m.Away(p) < 0.1f; };
+				const std::vector<V> beard{ { -0.62f, 0.55f, 4.95f }, { 0.0f, 0.85f, 4.85f }, { 0.62f, 0.55f, 4.95f }, { 0.42f, 0.75f, 4.3f },
+					{ 0.0f, 0.85f, 3.75f }, { -0.42f, 0.75f, 4.3f } };
+				const bool back = !seen({ 0.0f, 0.8f, 0.0f }) && m.Away({ 0.0f, 1.0f, 0.0f }) > 0.3f;
+				if (back) m.Fill(kHair, beard, 0.14f);
+				m.Disc(kSkin, head, 0.78f);
+				if (back) {
+					m.Disc(kHair, { 0.0f, 0.0f, 4.95f }, 0.66f, 0.1f);
+				} else {
+					for (const float side : { -1.0f, 1.0f }) {
+						if (const V eye{ side * 0.3f, 0.72f, 5.15f }; seen(eye)) m.Disc(kInk, eye, 0.11f, 0.0f);
+					}
+					m.Fill(kHair, beard, 0.14f);
+				}
+				const Pt    top = m.P({ 0.0f, 0.0f, 5.35f });
+				const float r = m.u * 0.9f;
+				m.c.Style(m.u * 0.18f, kInk, 100.0f);
+				m.c.Fill(kSteel, 100.0f);
+				m.c.Move(top.x - r, top.y);
+				for (int i = 0; i <= 10; ++i) {
+					const float a = kTau * 0.5f + kTau * 0.5f * static_cast<float>(i) / 10.0f;
+					m.c.Line(top.x + r * std::cos(a), top.y + r * 1.05f * std::sin(a));
+				}
+				m.c.Line(top.x - r, top.y);
+				m.c.EndFill();
+				m.c.Style(m.u * 0.22f, kDark, 100.0f);
+				m.c.Move(top.x - r, top.y);
+				m.c.Line(top.x + r, top.y);
+				if (seen({ 0.0f, 0.85f, 0.0f })) m.Stroke(kSteel, 0.18f, { { 0.0f, 0.82f, 5.4f }, { 0.0f, 0.86f, 4.95f } });
+			});
+			m.Paint();
+		}
+
+		// A hired carriage: horse, cart and driver. a_stride below zero stands still; otherwise the horse trots
+		// and the wheels turn.
+		template <class Canvas>
+		void Carriage(Model<Canvas>& m, float a_stride)
+		{
+			const bool  moving = a_stride >= 0.0f;
+			const float bob = moving ? 0.14f * std::fabs(std::sin(a_stride)) : 0.0f;
+			m.Fill(kDark, Ring(1.9f, 4.9f, 0.0f), 0.0f);
+			// the bed: floor and four sides
+			constexpr float kW = 1.25f, kBack = -4.3f, kFront = -0.5f, kLow = 1.5f, kHigh = 2.6f;
+			m.Panel(kLeatherDark, { { -kW, kBack, kLow }, { kW, kBack, kLow }, { kW, kFront, kLow }, { -kW, kFront, kLow } }, -1.0f);
+			for (const float side : { -1.0f, 1.0f }) {
+				const std::vector<V> wall{ { side * kW, kBack - 0.3f, kHigh }, { side * kW, kFront + 0.2f, kHigh }, { side * kW, kFront, kLow },
+					{ side * kW, kBack, kLow } };
+				const float depth = Model<Canvas>::Depth(m, wall);
+				m.Add(depth, [&m, wall, side] {
+					m.Fill(kLeather, wall);
+					m.Stroke(kLeatherDark, 0.06f, { { side * kW, -4.3f, 2.05f }, { side * kW, -0.45f, 2.05f } });
+				});
+			}
+			m.Panel(kLeather, { { -kW, kFront + 0.1f, kHigh }, { kW, kFront + 0.1f, kHigh }, { kW, kFront, kLow }, { -kW, kFront, kLow } });
+			m.Panel(kLeather, { { -kW, kBack - 0.2f, kHigh }, { kW, kBack - 0.2f, kHigh }, { kW, kBack, kLow }, { -kW, kBack, kLow } });
+			// wheels
+			for (const float side : { -1.0f, 1.0f }) {
+				const V     hub{ side * 1.6f, -2.6f, 1.25f };
+				const float turn = moving ? a_stride * 0.55f : 0.2f;
+				m.Add(m.Near(hub) + 0.3f, [&m, hub, turn] {
+					std::vector<V> rim;
+					for (int i = 0; i <= 20; ++i) {
+						const float a = kTau * static_cast<float>(i) / 20.0f;
+						rim.push_back({ hub.x, hub.y + 1.25f * std::cos(a), hub.z + 1.25f * std::sin(a) });
+					}
+					m.Stroke(kLeatherDark, 0.3f, rim);
+					for (int i = 0; i < 4; ++i) {
+						const float a = turn + kTau * static_cast<float>(i) / 8.0f;
+						const float dy = 1.2f * std::cos(a), dz = 1.2f * std::sin(a);
+						m.Stroke(kLeather, 0.12f, { { hub.x, hub.y - dy, hub.z - dz }, { hub.x, hub.y + dy, hub.z + dz } });
+					}
+					m.Disc(kSteel, hub, 0.28f);
+				});
+			}
+			// shafts and reins
+			for (const float side : { -1.0f, 1.0f }) m.Tube(kLeatherDark, 0.22f, { { side * 0.8f, -0.5f, 1.7f }, { side * 0.85f, 2.7f, 2.2f + bob } });
+			m.Add(m.Near({ 0.0f, 2.0f, 3.2f }), [&m, bob] {
+				m.c.Style(m.u * 0.09f, kInk, 100.0f);
+				m.Path({ { -0.3f, -0.4f, 3.3f }, { -0.3f, 4.6f, 3.65f + bob } }, false);
+				m.Path({ { 0.3f, -0.4f, 3.3f }, { 0.3f, 4.6f, 3.65f + bob } }, false);
+			});
+			// the driver
+			for (const float side : { -1.0f, 1.0f }) {
+				m.Tube(kDark, 0.55f, { { side * 0.35f, -1.3f, 2.55f }, { side * 0.4f, -0.45f, 2.6f }, { side * 0.4f, -0.3f, 1.9f } });
+				m.Tube(kGrey, 0.4f, { { side * 0.6f, -1.15f, 3.75f }, { side * 0.65f, -0.75f, 3.1f }, { side * 0.3f, -0.4f, 3.3f } }, 0.15f);
+			}
+			m.Tube(kGrey, 1.15f, { { 0.0f, -1.25f, 2.8f }, { 0.0f, -1.15f, 3.65f } }, 0.1f);
+			const V head{ 0.0f, -1.05f, 4.4f };
+			m.Add(m.Near(head) + 0.4f, [&m, head] {
+				m.Disc(kSkin, head, 0.52f);
+				auto brim = Ring(0.82f, 0.82f, 4.72f, 14);
+				for (auto& p : brim) p.y += head.y;
+				m.Fill(kLeatherDark, brim, 0.14f);
+				m.Disc(kLeatherDark, { 0.0f, -1.05f, 4.98f }, 0.4f, 0.14f);
+			});
+			// the horse
+			const float legs[4][3]{ { -0.55f, 3.35f, 0.0f }, { 0.55f, 3.35f, kTau * 0.5f }, { -0.55f, 1.55f, kTau * 0.5f }, { 0.55f, 1.55f, 0.0f } };
+			for (const auto& leg : legs) {
+				const float swing = moving ? 0.6f * std::sin(a_stride + leg[2]) : 0.0f;
+				const float lift = moving ? 0.55f * std::max(0.0f, std::cos(a_stride + leg[2])) : 0.0f;
+				const V     hip{ leg[0], leg[1], 2.1f + bob }, knee{ leg[0], leg[1] + swing * 0.4f + lift * 0.35f, 1.15f + lift * 0.4f },
+					foot{ leg[0], leg[1] + swing, 0.15f + lift };
+				m.Tube(kLeather, 0.46f, { hip, knee, foot });
+				m.Tube(kInk, 0.3f, { foot, { foot.x, foot.y + 0.18f, foot.z } }, 0.05f);
+			}
+			m.Tube(kHair, 0.5f, { { 0.0f, 1.25f, 2.7f + bob }, { 0.0f, 0.75f, 2.25f + bob }, { 0.0f, 0.65f, 1.35f } });
+			m.Tube(kLeather, 1.55f, { { 0.0f, 1.65f, 2.4f + bob }, { 0.0f, 3.2f, 2.45f + bob } }, 0.2f);
+			m.Tube(kLeather, 0.85f, { { 0.0f, 3.35f, 2.75f + bob }, { 0.0f, 4.1f, 3.9f + bob } }, 0.25f);
+			m.Tube(kHair, 0.3f, { { 0.0f, 2.95f, 3.2f + bob }, { 0.0f, 3.75f, 4.2f + bob } }, 0.4f);
+			m.Tube(kLeather, 0.66f, { { 0.0f, 4.05f, 4.05f + bob }, { 0.0f, 4.95f, 3.45f + bob } }, 0.45f);
+			for (const float side : { -1.0f, 1.0f }) m.Tube(kLeather, 0.18f, { { side * 0.22f, 4.05f, 4.3f + bob }, { side * 0.3f, 3.95f, 4.75f + bob } }, 0.5f);
+			m.Paint();
+		}
+	}
+
+	// a_at is the point on the road; a_dx, a_dy the direction of travel on screen, used by the arrow. a_octant
+	// is the way a figure faces: 0 up the screen, then clockwise in eighths. a_stride drives the carriage's
+	// walk and is negative while it stands.
+	template <class Canvas>
+	void Traveller(Canvas& c, int a_icon, Pt a_at, float a_dx, float a_dy, int a_octant, float u, float a_stride)
+	{
+		if (a_icon == kAdventurer || a_icon == kCarriage) {
+			const float             heading = kTau * static_cast<float>(a_octant) / 8.0f;
+			Detail::Model<Canvas> model{ c, a_at, a_icon == kAdventurer ? u * 1.15f : u * 1.05f, std::sin(heading), std::cos(heading), {} };
+			if (a_icon == kAdventurer) Detail::Viking(model);
+			else Detail::Carriage(model, a_stride);
+			return;
+		}
+		if (a_icon == kHelm) {
+			Detail::Helm(Detail::Figure<Canvas>{ c, { a_at.x, a_at.y - u * 3.0f }, u, 1.0f }, 0.0f);
 			return;
 		}
 		float fx = a_dx, fy = a_dy;
