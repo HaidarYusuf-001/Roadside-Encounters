@@ -1,3 +1,48 @@
+## 0.11.0 — carrying on by carriage, and fixes
+
+Not yet tested in game.
+
+- **Carry on after an ambush** works like hiring the carriage again from where you stand: the map journey, no loading screen where possible, a new chance of an ambush, no payment.
+- **Travel packs (Journeyman)** are no longer used up by carriage rides: what you carried is handed back if it is taken. Journeyman may still show its "removed" message.
+- **No destination icon at the ambush:** the map marker of the destination is no longer moved (only with Sky Above).
+- **Hide map icons** during the journey: `bMapJourneyHideMarkers` (off).
+- **Bright map:** if the map's own weather is left on after a journey it is taken off (log: `Sky after the journey`). The cause is not confirmed.
+- **Need bars removed.** The values do not change while the map is up, so the panel said nothing true about the trip. `Needs.ini` and `bJourneyNeeds` are no longer read.
+- **Smaller ambush panel** (`panelScale` in Theme.ini, 0.72).
+
+## 0.10.1 — all map icons flat on the paper
+
+Not yet tested in game.
+
+- On flat maps the marker icons (vanilla and modded), the road and the traveller are now drawn at the height the game itself draws icons at. It is measured while you look at the map normally (log: `Map sheet: ...`), else read from `FlatMapMarkersSSE.json`, else taken from the worldspace as before. Before, the worldspace's value (184073) was used, which did not match and made icons drift as the camera moved.
+- `fMapSheetHeight` (0 = automatic) sets it by hand.
+
+## 0.10.0 — run or fight, journey screen, modder API
+
+Not yet tested in game.
+
+- **Flat traveller** (`bMapJourneyFlatMarker`, on): drawn from above and centred on the road, so it no longer seems to stand above the map. Map icons are now kept on the map sheet's height in every case.
+- **Journey screen:** a lit circle round the traveller; an ambush is announced with Run or Fight (`bAmbushChoice`, `iRunChance`); a clock when travel takes time; need bars for SunHelm (Survival Mode: variable names unverified). Styled by `RoadsideEncounters/Theme.ini`.
+- **For modders:** encounter and event files, Papyrus functions, ModEvents, a C++ API. See `docs/`.
+- New data files in `mod/`: copy its contents into `Data/`.
+
+To check in game: panel and clock **text** appears (it uses text fields on the map movie); Run, then arriving at the real destination (map, carriage, and from a walled city); that the traveller stays on one spot of the road while the camera moves.
+
+## 0.9.8 — freeze as the journey starts: guards, switches, more logging
+
+Not yet tested in game. The cause of the freeze is not confirmed.
+
+- If the map switches to the local map as the journey starts, the trip goes the ordinary way instead. The player is now moved 0.6 s after the map opens rather than 0.15 s, so this can be seen first.
+- New switches: `bMapJourneyNoLoadingScreen` and `bMapJourneyZoom`.
+- The log now records the steps of the move and the first frames after it.
+
+## 0.9.7 — teleport spells are left alone
+
+Not yet tested in game.
+
+- Teleports such as Homeward Bound or Kyne Intervention no longer start a journey or an encounter; they use the ordinary loading screen. A script's fast travel now counts as a carriage ride only if it is not cast by a spell or power, and a horse and cart stand near you (or the script is named like a carriage script).
+- A boat or other transport without a horse and cart therefore has no encounters.
+
 ## 0.9.6 — steady zoom, eight directions, carrying on after an ambush
 
 Not yet tested in game.

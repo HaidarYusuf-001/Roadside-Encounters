@@ -1,0 +1,31 @@
+[size=5][b]Roadside Encounters - Restyling the journey screen[/b][/size]
+
+Applies to 0.11.0. [b]Not yet tested in game[/b], and the replacement-movie route (level 2) is experimental.
+
+[size=4][b]What is on screen[/b][/size]
+A lit circle round the traveller, the Run/Fight (or Stop/Continue) panel, and a clock when travel takes time. It is drawn on the world map movie at run time. The mod replaces no interface file, so it does not overwrite SkyUI, Norden UI or other UI mods.
+
+[size=4][b]Level 1: Theme.ini[/b][/size]
+File: [font=Courier New]Data/SKSE/Plugins/RoadsideEncounters/Theme.ini[/font]. It is read every time a journey starts, so you can edit it while the game runs. A UI mod restyles the screen by shipping its own copy and winning the conflict in the mod manager. Missing keys keep their defaults.
+
+Sizes are percent of the screen height, X positions percent of the width, Y positions percent of the height, colours RRGGBB.
+[list]
+[*][b][Font][/b] titleFont, font (font names the game's interface knows, such as $EverywhereMediumFont, so a font mod applies by itself), titleSize, textSize, smallSize
+[*][b][Colors][/b] panel, panelAlpha, border, title, text, muted, button, selected, danger, bar (the sun or moon of the clock)
+[*][b][Spotlight][/b] enabled, radius, dim, feather, color, ring
+[*][b][Layout][/b] panelX, panelY, panelWidth, panelScale (size of the whole panel, default 0.72), clockX, clockY, showPanel, showClock
+[*][b][Text][/b] ambushTitle, ambushText, run, fight, stop, continue, escaped, caught, standing, hint, day, night, elapsed (translations go here)
+[/list]
+
+[size=4][b]Level 2: your own movie (experimental)[/b][/size]
+If [font=Courier New]Data/Interface/RoadsideEncounters/journey.swf[/font] exists, it is loaded into the map movie. Once it sets [font=Courier New]this.rseReady = true;[/font] on its root, the built-in panel and clock are no longer drawn and these functions on its root are called every frame (ActionScript 2):
+[code]
+function rseStage(x, y, width, height)   // the visible screen in movie units
+function rsePanel(visible, title, body, firstLabel, secondLabel, selected, hint)
+                                         // labels are "" for a plain message; selected -1, 0 or 1
+function rseClock(visible, hourOfDay, hoursTravelled, isNight)
+[/code]
+Input stays with the plugin: A/D, arrows, mouse movement or D-pad choose; E, Enter, left click or gamepad A confirm. The spotlight, road and traveller are still drawn by the plugin. Without rseReady the built-in screen stays, so a broken file does not leave the player without a panel.
+
+[size=4][b]Level 3: another SKSE plugin[/b][/size]
+[font=Courier New]SetUiHidden(mask)[/font] in the C++ API: 1 spotlight, 2 panel, 4 clock (8 was the need bars of 0.10 and does nothing now). The choice keys keep working while the panel is hidden, and an unanswered choice resolves after 60 seconds (fight, or continue).

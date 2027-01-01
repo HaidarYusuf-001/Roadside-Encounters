@@ -1,9 +1,17 @@
 #include "MapJourney.h"
 
+#include "Api.h"
 #include "JourneyArt.h"
+#include "JourneyUI.h"
 #include "MapMarkers.h"
 #include "Seamless.h"
 #include "Settings.h"
+
+#include "../include/RoadsideEncountersAPI.h"
+
+#include <RE/B/BSResourceNiBinaryStream.h>
+
+#undef GetObject  // a Windows macro with the name of the method used below
 
 namespace MapJourney
 {
@@ -21,10 +29,26 @@ namespace MapJourney
 		constexpr float       kFade = 0.5f;            // to black, over the map
 		constexpr float       kBlack = 0.4f;           // stays black while the game takes over
 		constexpr float       kZoomTime = 1.8f;        // the camera glides to the fixed view
-		constexpr float       kDepartAt = 0.15f;       // the player is moved (and loading starts) before anything moves
+		constexpr float       kDepartAt = 0.6f;        // the player is moved, once the world map has proven to be the one showing
 		constexpr float       kZoomLimit = 5.0f;       // the walk starts by then, whatever the camera does
 		constexpr float       kPauseAfter = 0.4f;      // the loaded world settles, then waits for the map
 		constexpr float       kOpenDelay = 0.35f;      // a map we opened needs a moment before it can be used
+		constexpr float       kChoiceGuard = 0.8f;     // a press meant for skipping does not answer the panel
+		constexpr float       kChoiceLimit = 60.0f;    // without an answer: fight, or move on from an event
+		constexpr float       kMessage = 1.6f;         // the outcome is read before anything else happens
+		constexpr float       kMouseStep = 30.0f;      // mouse travel that moves the choice
+		constexpr const char* kSkinPath = "Interface/RoadsideEncounters/journey.swf";
+		constexpr const char* kThemePath = "Data/SKSE/Plugins/RoadsideEncounters/Theme.ini";
+
+		// The panel at the ambush.
+		enum class Stage
+		{
+			kNone,     // nothing to ask
+			kWalking,  // on the way there
+			kAsking,
+			kAnswering,  // the answer is being worked out
+			kAnswered
+		};
 
 		// The map camera placed by hand: where it looks and how far back it stands along its own view line.
 		// The map's zoom setting is never touched, so it cannot fight back, whatever the player left it at.
@@ -66,12 +90,28 @@ namespace MapJourney
 			std::optional<Clock::time_point>                   fading;
 			std::optional<Clock::time_point>                   closing;
 			bool                                               departAsked{ false };
+			int                                                framesAway{ 0 };  // since the player was moved, for the log
 			Clock::time_point                                  started{};
 			Clock::time_point                                  lastFrame{};
 			Clock::time_point                                  lastTrace{};
 			RE::NiPoint3                                       offset{};  // camera position minus the point it centres
 			bool                                               skip{ false };
 			bool                                               queued{ false };  // waiting for the confirmation to run
+
+			Theme                                              theme;
+			Stage                                              stage{ Stage::kNone };
+			Clock::time_point                                  asked{};
+			int                                                selected{ -1 };
+			bool                                               confirmed{ false };
+			float                                              mouse{ 0.0f };
+			std::string                                        message;  // the outcome, shown for a moment
+			float                                              messageUntil{ 0.0f };
+			float                                              answeredAt{ 0.0f };
+			bool                                               stopHere{ false };  // the journey ends at the stop it asked at
+			float                                              base{ 0.0f };       // distance where the current leg began
+			float                                              hoursBase{ 0.0f };
+			float                                              hoursEnd{ -1.0f };
+			int                                                skin{ 0 };  // 0 not looked for, 1 loading, -1 none
 		};
 		std::optional<Journey> g_journey;
 
@@ -96,7 +136,11 @@ namespace MapJourney
 			if (cursor && cursor->uiMovie) cursor->uiMovie->SetVisible(a_show);
 		}
 
-		void EndVisuals() { ShowCursor(true); }
+		void EndVisuals()
+		{
+			ShowCursor(true);
+			Api::SetJourneyActive(false);
+		}
 
 		RE::MapCameraStates::World* WorldState(RE::MapCamera& a_camera)
 		{
@@ -202,6 +246,42 @@ namespace MapJourney
 				}
 				clip.Invoke(a_name, nullptr, count ? args.data() : nullptr, count);
 			}
+			// A centred line of text (wrapped if need be) in the theme's font.
+			void Text(int a_slot, float a_x, float a_y, float a_width, float a_size, const std::string& a_font, unsigned a_color, const std::string& a_text)
+			{
+				const auto   name = std::format("rseText{}", a_slot);
+				RE::GFxValue field;
+				if (!clip.GetMember(name.c_str(), &field) || !field.IsDisplayObject()) {
+					std::array<RE::GFxValue, 6> args{ RE::GFxValue(name.c_str()), RE::GFxValue(100.0 + a_slot), RE::GFxValue(0.0), RE::GFxValue(0.0),
+						RE::GFxValue(10.0), RE::GFxValue(10.0) };
+					clip.Invoke("createTextField", nullptr, args.data(), args.size());
+					if (!clip.GetMember(name.c_str(), &field) || !field.IsDisplayObject()) return;
+					for (const char* on : { "html", "multiline", "wordWrap", "embedFonts" }) field.SetMember(on, RE::GFxValue(true));
+					field.SetMember("selectable", RE::GFxValue(false));
+				}
+				std::string escaped;
+				for (const char ch : a_text) {
+					if (ch == '&') escaped += "&amp;";
+					else if (ch == '<') escaped += "&lt;";
+					else if (ch == '>') escaped += "&gt;";
+					else escaped += ch;
+				}
+				const auto html = std::format("<p align='center'><font face='{}' size='{}' color='#{:06X}'>{}</font></p>", a_font,
+					std::max(1, static_cast<int>(a_size + 0.5f)), a_color & 0xFFFFFF, escaped);
+				field.SetMember("_x", RE::GFxValue(static_cast<double>(a_x)));
+				field.SetMember("_y", RE::GFxValue(static_cast<double>(a_y)));
+				field.SetMember("_width", RE::GFxValue(static_cast<double>(a_width)));
+				field.SetMember("_height", RE::GFxValue(static_cast<double>(a_size * 3.2f)));
+				field.SetTextHTML(html.c_str());
+				field.SetMember("_visible", RE::GFxValue(true));
+			}
+			void HideText()
+			{
+				for (int i = 0; i < UI::kSlots; ++i) {
+					RE::GFxValue field;
+					if (clip.GetMember(std::format("rseText{}", i).c_str(), &field) && field.IsDisplayObject()) field.SetMember("_visible", RE::GFxValue(false));
+				}
+			}
 			void Style(float a_width, std::uint32_t a_color, float a_alpha) { Call("lineStyle", { a_width, static_cast<double>(a_color), a_alpha }); }
 			void Move(float a_x, float a_y) { Call("moveTo", { a_x, a_y }); }
 			void Line(float a_x, float a_y) { Call("lineTo", { a_x, a_y }); }
@@ -218,6 +298,7 @@ namespace MapJourney
 			}
 			canvas.frame = a_movie.GetVisibleFrameRect();
 			canvas.Call("clear", {});
+			canvas.HideText();
 			return canvas;
 		}
 
@@ -374,6 +455,36 @@ namespace MapJourney
 			vm->DispatchStaticCall("Game", "FadeOutGame", RE::MakeFunctionArguments(false, true, kBlack + 0.3f, 0.8f), result);
 		}
 
+		// The local map replaces the world map inside the same menu. It is drawn from the world around the
+		// player, frozen in place: moving the player under it can hang the game.
+		bool LocalMapShowing(RE::MapMenu* a_map)
+		{
+			auto* runtime = a_map ? a_map->GetRuntimeData() : nullptr;
+			return (runtime && runtime->localMapMenu.GetRuntimeData().showingMap) || (a_map && a_map->menuFlags.all(RE::UI_MENU_FLAGS::kFreezeFrameBackground));
+		}
+
+		// ------------------------------------------------------------------ the map's weather
+		// The map lights itself with a weather of its own and hands the sky back when it closes. With the world
+		// running under it that can go wrong, and the bright map weather stays: take it off again.
+		std::optional<Clock::time_point> g_checkSky;
+
+		void ClearMapWeather()
+		{
+			auto* sky = RE::Sky::GetSingleton();
+			auto* defaults = RE::BGSDefaultObjectManager::GetSingleton();
+			auto* map = defaults ? defaults->GetObject<RE::TESWeather>(RE::DEFAULT_OBJECT::kWorldMapWeather) : nullptr;
+			if (!sky || !map) return;
+			auto name = [](const RE::TESWeather* a_weather) { return a_weather ? a_weather->GetFormID() : 0; };
+			const bool stuck = sky->currentWeather == map || sky->overrideWeather == map || sky->lastWeather == map || sky->defaultWeather == map;
+			logger::info("Sky after the journey: weather {:08X}, override {:08X}, last {:08X}{}", name(sky->currentWeather), name(sky->overrideWeather),
+				name(sky->lastWeather), stuck ? "; the map weather was left on, resetting." : ".");
+			if (!stuck) return;
+			if (sky->overrideWeather == map) sky->ReleaseWeatherOverride();
+			if (sky->lastWeather == map) sky->lastWeather = nullptr;
+			if (sky->defaultWeather == map) sky->defaultWeather = nullptr;
+			sky->ResetWeather();
+		}
+
 		// ------------------------------------------------------------------ per frame
 		// Behind the black screen: hand the player back to the game and run the arrival (enemies included).
 		RE::GPtr<RE::MapMenu> OpenMap()
@@ -401,6 +512,7 @@ namespace MapJourney
 		void CloseMap()
 		{
 			Seamless::Closing(OpenMap().get());
+			g_checkSky = Clock::now() + std::chrono::milliseconds(1500);
 			g_journey.reset();
 			EndVisuals();
 			if (auto* queue = RE::UIMessageQueue::GetSingleton()) {
@@ -412,6 +524,8 @@ namespace MapJourney
 		{
 			auto canvas = OpenCanvas(a_movie);
 			if (!canvas) return;
+			// A skin's clip draws above this one's graphics: it has to go before the screen darkens.
+			if (RE::GFxValue skin; canvas->clip.GetMember("skin", &skin) && skin.IsDisplayObject()) skin.SetMember("_visible", RE::GFxValue(false));
 			const auto& f = canvas->frame;
 			canvas->Call("lineStyle", {});
 			canvas->Fill(0x000000, 100.0f * a_alpha);
@@ -430,7 +544,150 @@ namespace MapJourney
 				const auto proceed = std::move(g_journey->proceed);
 				g_journey.reset();
 				EndVisuals();
+				g_checkSky = Clock::now() + std::chrono::milliseconds(1500);
 				if (proceed) proceed();
+			});
+		}
+
+		// ------------------------------------------------------------------ the panels
+		UI::Screen ScreenOf(const Canvas& a_canvas)
+		{
+			const auto& f = a_canvas.frame;
+			return { f.left, f.top, f.right - f.left, f.bottom - f.top };
+		}
+
+		// A UI mod's own movie for the panels, loaded into the journey's clip. It is used once it has set
+		// rseReady; until then (or without it) the built-in panels are drawn.
+		bool Skin(Journey& a_journey, Canvas& a_canvas, RE::GFxValue& a_skin)
+		{
+			if (a_journey.skin == 0) {
+				a_journey.skin = -1;
+				if (RE::BSResourceNiBinaryStream(kSkinPath).good() && a_canvas.clip.CreateEmptyMovieClip(&a_skin, "skin", 50)) {
+					const RE::GFxValue path("RoadsideEncounters/journey.swf");
+					a_skin.Invoke("loadMovie", nullptr, &path, 1);
+					a_journey.skin = 1;
+					logger::info("Map journey: loading the interface file {}.", kSkinPath);
+				}
+			}
+			RE::GFxValue ready;
+			return a_journey.skin == 1 && a_canvas.clip.GetMember("skin", &a_skin) && a_skin.IsDisplayObject() &&
+			       a_skin.GetMember("rseReady", &ready) && ready.IsBool() && ready.GetBool();
+		}
+
+		void DrawUI(Journey& a_journey, Canvas& a_canvas, float a_distance, float a_time)
+		{
+			const auto&      settings = Settings::Get();
+			const auto&      theme = a_journey.theme;
+			const auto       screen = ScreenOf(a_canvas);
+			const auto       hidden = Api::HiddenUi();
+			const auto&      plan = a_journey.plan;
+
+			// the time on the way
+			bool  clock = settings.uiClock && a_journey.hoursEnd >= 0.0f && !(hidden & RoadsideEncounters::kUiClock);
+			float hour = plan.startHour, elapsed = 0.0f;
+			bool  night = false;
+			if (clock) {
+				const float span = a_journey.along[plan.stop] - a_journey.base;
+				const float share = span > 1.0f ? std::clamp((a_distance - a_journey.base) / span, 0.0f, 1.0f) : 1.0f;
+				elapsed = a_journey.hoursBase + (a_journey.hoursEnd - a_journey.hoursBase) * share;
+				hour = std::fmod(plan.startHour + elapsed, 24.0f);
+				night = settings.nightStartHour > settings.nightEndHour ? (hour >= settings.nightStartHour || hour < settings.nightEndHour) :
+				                                                          (hour >= settings.nightStartHour && hour < settings.nightEndHour);
+			}
+
+			// the panel
+			UI::Panel panel;
+			bool      show = false;
+			if (a_journey.stage == Stage::kAsking || a_journey.stage == Stage::kAnswering) {
+				show = true;
+				panel.buttons = true;
+				panel.title = !plan.title.empty() ? plan.title : theme.ambushTitle;
+				panel.body = !plan.body.empty() ? plan.body : (plan.event ? std::string() : theme.ambushText);
+				panel.first = plan.event ? (plan.stopLabel.empty() ? theme.stopLabel : plan.stopLabel) : theme.runLabel;
+				panel.second = plan.event ? (plan.continueLabel.empty() ? theme.continueLabel : plan.continueLabel) : theme.fightLabel;
+				panel.hint = theme.hint;
+				panel.selected = a_journey.selected;
+			} else if (!a_journey.message.empty() && a_time < a_journey.messageUntil) {
+				show = true;
+				panel.title = a_journey.message;
+			}
+			if (hidden & RoadsideEncounters::kUiPanel) show = false;
+
+			if (panel.buttons && !plan.canRun && !plan.event) panel.first = "-";  // no running from this one
+
+			RE::GFxValue skin;
+			if (Skin(a_journey, a_canvas, skin)) {
+				auto number = [](float a_value) { return RE::GFxValue(static_cast<double>(a_value)); };
+				// A GFxValue only points at the text, so every string passed must outlive the calls below.
+				auto word = [](const std::string& a_value) { return RE::GFxValue(a_value.c_str()); };
+				const std::string none;
+				std::array<RE::GFxValue, 7> ambush{ RE::GFxValue(show), word(panel.title), word(panel.body), word(panel.buttons ? panel.first : none),
+					word(panel.buttons ? panel.second : none), RE::GFxValue(static_cast<double>(panel.selected)), word(panel.hint) };
+				std::array<RE::GFxValue, 4> time{ RE::GFxValue(clock), number(hour), number(elapsed), RE::GFxValue(night) };
+				return;
+			}
+			if (clock) UI::DrawClock(a_canvas, screen, theme, hour, elapsed, night);
+			if (show) {
+				UI::DrawPanel(a_canvas, screen, theme, panel);
+			}
+		}
+
+		// Applies what came back from the choice: fight here, or walk on to the destination.
+		void Answered(Answer a_answer)
+		{
+			if (!g_journey || g_journey->stage != Stage::kAnswering) return;
+			auto&       journey = *g_journey;
+			auto&       plan = journey.plan;
+			const float time = Seconds(Clock::now() - journey.started);
+			const bool  tried = journey.selected == (plan.event ? 1 : 0);
+			journey.stage = Stage::kAnswered;
+			journey.answeredAt = time;
+			journey.skip = false;
+			if (!a_answer.away) {
+				journey.stopHere = true;
+				if (!plan.event) {
+					journey.message = tried ? journey.theme.caughtText : journey.theme.fightText;
+					journey.messageUntil = time + kMessage;
+				}
+				return;
+			}
+			// On to the destination: a new leg from here.
+			plan.encounter = false;
+			if (plan.seamless && !a_answer.seamless) plan.seamless = false;
+			if (plan.seamless) plan.landing = a_answer.landing;
+			journey.base = journey.along[plan.stop];
+			const float remaining = journey.along.back() - journey.base;
+			const float share = journey.along.back() > 1.0f ? remaining / journey.along.back() : 0.0f;
+			plan.stop = plan.path.size() - 1;
+			plan.seconds = std::clamp(plan.seconds * share * 1.5f, 3.0f, std::max(3.0f, plan.seconds));
+			journey.hoursBase = std::max(0.0f, plan.hours);
+			journey.hoursEnd = plan.fullHours;
+			if (!plan.event) {
+				journey.message = journey.theme.escapedText;
+				journey.messageUntil = time + kMessage;
+			}
+			journey.walkFrom = time + (plan.event ? 0.2f : 1.0f);
+		}
+
+		// The stop with a question: wait, take the answer, and hand it to the planner.
+		void Ask(Journey& a_journey, Clock::time_point a_now)
+		{
+			if (a_journey.stage != Stage::kAsking) return;
+			const float waited = Seconds(a_now - a_journey.asked);
+			if (waited >= kChoiceLimit) {
+				a_journey.selected = 1;  // stand and fight, or carry on past an event
+				a_journey.confirmed = true;
+			}
+			if (!a_journey.confirmed || a_journey.selected < 0) {
+				a_journey.confirmed = false;
+				return;
+			}
+			a_journey.stage = Stage::kAnswering;
+			SKSE::GetTaskInterface()->AddTask([] {
+				if (!g_journey || g_journey->stage != Stage::kAnswering) return;
+				// The first button runs away (or stops at an event); the second stands (or continues).
+				const bool moveOn = g_journey->selected == (g_journey->plan.event ? 1 : 0) && (g_journey->plan.event || g_journey->plan.canRun);
+				Answered(g_journey->plan.answer ? g_journey->plan.answer(moveOn) : Answer{});
 			});
 		}
 
@@ -458,6 +715,12 @@ namespace MapJourney
 		void Advance(RE::MapMenu* a_map)
 		{
 			if (!g_journey && g_pending && g_pending->sent) StartPending(a_map);
+			// A map the player is simply using tells where its paper is.
+			if (!g_journey && !g_pending && Settings::Get().mapJourney && a_map && a_map->uiMovie && !LocalMapShowing(a_map)) {
+				if (auto* data = a_map->GetRuntimeData2()) {
+					if (auto* lens = Lens(data->camera)) MapMarkers::Observe(*data, *lens);
+				}
+			}
 			if (!g_journey || g_journey->queued) return;
 			auto& journey = *g_journey;
 			if (a_map != journey.menu) return;
@@ -468,6 +731,12 @@ namespace MapJourney
 			ShowCursor(false);
 			const float time = Seconds(now - journey.started);
 			const float hold = journey.plan.encounter ? kHoldEncounter : kHold;
+			const bool  asking = journey.stage != Stage::kNone && journey.stage != Stage::kAnswered;
+			// Skipping the walk to an ambush leads to the question, not past it.
+			if (asking && journey.skip) {
+				journey.skip = false;
+				if (journey.stage == Stage::kWalking) journey.walkFrom = time - journey.plan.seconds;
+			}
 
 			auto* data = a_map->GetRuntimeData2();
 			auto* movie = a_map->uiMovie.get();
@@ -475,15 +744,17 @@ namespace MapJourney
 			auto* lens = data ? Lens(data->camera) : nullptr;
 			// The zoom comes first and is then left alone: the walk starts when it is done.
 			// Without a loading screen it also waits for the area: loading hitches would stutter the walk.
-			const bool settled = !journey.plan.seamless || journey.held;
+			const bool settled = !journey.plan.seamless || journey.held || journey.stage != Stage::kNone;
 			if (!journey.walkFrom && ((time >= kLeadIn && (journey.zoomDone || journey.rig.failed || time >= kZoomLimit) && settled) || journey.skip)) {
 				logger::info("Map journey: the walk starts after {:.1f} s.", time);
 				journey.walkFrom = time;
 			}
-			const bool over = journey.skip || (journey.walkFrom && time >= *journey.walkFrom + journey.plan.seconds + hold) || !movie;
+			const bool arrived = journey.stopHere ? time >= journey.answeredAt + (journey.plan.event ? 0.3f : kMessage) :
+			                                        journey.walkFrom && time >= *journey.walkFrom + journey.plan.seconds + hold;
+			const bool over = !movie || (!asking && (journey.skip || arrived));
 			if (data && lens && !journey.calibrated) {
 				journey.calibrated = true;
-				journey.markers.Calibrate(*data, *lens, journey.surface);  // before the camera moves
+				journey.markers.Calibrate(*data, *lens, journey.surface, { journey.plan.movedRef, journey.plan.movedPos, journey.plan.movedWorld });  // before the camera moves
 			}
 
 			if (journey.closing) {
@@ -510,9 +781,25 @@ namespace MapJourney
 				return;
 			}
 
+			if (LocalMapShowing(a_map)) {
+				if (!journey.departAsked && !Seamless::Departed()) {
+					logger::warn("Map journey: the local map opened; travelling the ordinary way (menu flags {:#x}).", a_map->menuFlags.underlying());
+					journey.queued = true;
+					RunConfirmation();
+					return;
+				}
+				if (Seamless::Departed() && !journey.fading) {
+					logger::warn("Map journey: the local map opened after the player was moved; ending the journey (menu flags {:#x}).", a_map->menuFlags.underlying());
+					a_map->menuFlags.reset(RE::UI_MENU_FLAGS::kFreezeFrameBackground);
+					journey.fading = now;
+					return;
+				}
+			}
+			if (Seamless::Departed() && journey.framesAway < 10) logger::info("Map journey: frame {} after the move.", ++journey.framesAway);
+
 			if (journey.plan.seamless) {
 				// Moving the player is game work, not UI work: run it as a task.
-				if (!journey.departAsked && (time >= kDepartAt || over)) {
+				if (!journey.departAsked && !asking && (time >= kDepartAt || over)) {
 					journey.departAsked = true;
 					SKSE::GetTaskInterface()->AddTask([] {
 						if (!g_journey) return;
@@ -549,9 +836,16 @@ namespace MapJourney
 
 			// Once over (skipped, or the area still loading) the traveller rests at its stop.
 			const float walked = journey.walkFrom ? time - *journey.walkFrom : 0.0f;
-			const float t = journey.skip ? 1.0f : std::clamp(walked / journey.plan.seconds, 0.0f, 1.0f);
+			const float t = journey.skip || journey.stopHere ? 1.0f : std::clamp(walked / journey.plan.seconds, 0.0f, 1.0f);
 			const float eased = 0.5f * t + 0.5f * t * t * (3.0f - 2.0f * t);
-			const float distance = journey.along[journey.plan.stop] * eased;
+			const float distance = journey.base + (journey.along[journey.plan.stop] - journey.base) * eased;
+			if (journey.stage == Stage::kWalking && journey.walkFrom && t >= 1.0f) {
+				journey.stage = Stage::kAsking;
+				journey.asked = now;
+				journey.selected = -1;
+				journey.confirmed = false;
+			}
+			Ask(journey, now);
 			std::size_t index = 0, ignored = 0;
 			const auto  head = PointAt(journey, distance, index);
 			const auto  ahead = PointAt(journey, std::min(journey.along.back(), distance + 4500.0f), ignored);
@@ -559,6 +853,7 @@ namespace MapJourney
 			const auto  frame = movie->GetVisibleFrameRect();
 			const float height = frame.bottom - frame.top;
 			const float aspect = height > 1.0f ? (frame.right - frame.left) / height : 16.0f / 9.0f;
+			if (!journey.plan.zoom) journey.rig.failed = true;  // switched off: only pan
 			if (!journey.rig.ready && !journey.rig.failed && !MeasureRig(journey, data->camera, *lens, head, time, aspect)) {
 				journey.rig.failed = true;
 				logger::warn("Map journey: the camera could not be measured; it only pans.");
@@ -570,16 +865,23 @@ namespace MapJourney
 				Follow(journey, *state, *lens, head, delta);
 				if (const auto width = ViewWidth(*lens, head, aspect)) journey.width = *width;
 			}
-			journey.markers.Update(*data, *lens);
+			if (Settings::Get().mapJourneyHideMarkers) {
+				MapMarkers::Sync::Hide(*data);
+			} else {
+				journey.markers.Update(*data, *lens);
+			}
 
 			auto canvas = OpenCanvas(*movie);
 			if (!canvas) return;
 			const float worldPerUnit = journey.width > 0.0f ? journey.width / (frame.right - frame.left) : 0.0f;
-			DrawPathAhead(*canvas, *lens, journey, distance, worldPerUnit);
 			const auto at = Project(*lens, head);
+			if (at && Settings::Get().uiSpotlight && !(Api::HiddenUi() & RoadsideEncounters::kUiSpotlight)) {
+				UI::Spotlight(*canvas, ScreenOf(*canvas), journey.theme, canvas->X(*at), canvas->Y(*at));
+			}
+			DrawPathAhead(*canvas, *lens, journey, distance, worldPerUnit);
 			if (at) {
 				const Art::Pt here{ canvas->X(*at), canvas->Y(*at) };
-				if (journey.plan.encounter && t >= 1.0f) {
+				if (journey.plan.encounter && t >= 1.0f && !journey.plan.event) {
 					Art::Ambush(*canvas, here, canvas->Unit(), time);
 				} else {
 					// The direction is eased towards the road ahead, so bends are turned rather than jumped.
@@ -595,10 +897,15 @@ namespace MapJourney
 					}
 					// Only the carriage walks, and only while it is on its way.
 					const float stride = journey.plan.carriage && journey.walkFrom && t < 1.0f ? walked * 9.0f : -1.0f;
-					Art::Traveller(*canvas, journey.plan.carriage ? Art::kCarriage : Settings::Get().mapJourneyIcon, here, journey.heading.x, journey.heading.y,
-						journey.octant, canvas->Unit(), stride);
+					const int   icon = journey.plan.carriage ? Art::kCarriage : Settings::Get().mapJourneyIcon;
+					if (Settings::Get().mapJourneyFlat && icon != Art::kArrow) {
+						Art::FlatTraveller(*canvas, icon, here, journey.heading.x, journey.heading.y, canvas->Unit(), stride);
+					} else {
+						Art::Traveller(*canvas, icon, here, journey.heading.x, journey.heading.y, journey.octant, canvas->Unit(), stride);
+					}
 				}
 			}
+			DrawUI(journey, *canvas, distance, time);
 			if (Settings::Get().debugLog && now - journey.lastTrace >= std::chrono::seconds(1)) {
 				journey.lastTrace = now;
 				logger::info("Map journey {:.0f}%: marker ({:.0f}, {:.0f}) on screen ({:.2f}, {:.2f}), camera ({:.0f}, {:.0f}, {:.0f})", 100.0f * t, head.x, head.y,
@@ -630,7 +937,7 @@ namespace MapJourney
 			// Flat paper maps (FWMF and the like) lie on a sheet high above the world.
 			const auto* sheetWorld = world;
 			for (int i = 0; i < 8 && sheetWorld->parentWorld && sheetWorld->worldMapOffsetData.mapOffsetZ <= 1000.0f; ++i) sheetWorld = sheetWorld->parentWorld;
-			if (sheetWorld->worldMapOffsetData.mapOffsetZ > 1000.0f) journey.surface = sheetWorld->worldMapOffsetData.mapOffsetZ;
+			journey.surface = MapMarkers::SheetHeight(sheetWorld);
 
 			// The route is made of 256-unit blocks; average neighbours so the walk does not zigzag.
 			auto&      path = journey.plan.path;
@@ -652,9 +959,21 @@ namespace MapJourney
 				journey.along.push_back(journey.along.back() + path[i].GetDistance(path[i - 1]));
 			}
 			journey.started = journey.lastFrame = Clock::now();
+			if (std::ifstream file(kThemePath, std::ios::binary); file) {
+				const std::string text((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
+				journey.theme = Theme::Parse(text);
+			}
+			journey.stage = journey.plan.choice && journey.plan.answer ? Stage::kWalking : Stage::kNone;
+			journey.hoursEnd = journey.plan.hours;
 			logger::info("Map journey: {:.0f} units in {:.1f} s{}.", journey.along[journey.plan.stop], journey.plan.seconds,
 				journey.plan.seamless ? ", without a loading screen" : "");
+			const auto* menu = a_map->GetRuntimeData();
+			logger::info("Map journey: zoom {}, local map {}, menu flags {:#x}.", journey.plan.zoom ? "on" : "off",
+				menu && menu->localMapMenu.GetRuntimeData().showingMap ? "showing" : "hidden", a_map->menuFlags.underlying());
 			g_journey = std::move(journey);
+			Api::SetJourneyActive(true);
+			g_checkSky.reset();
+			Api::Send(Api::kJourneyStarted, "", g_journey->plan.seconds);
 			return true;
 		}
 
@@ -704,15 +1023,53 @@ namespace MapJourney
 			}
 		}
 
+		// Keys on the panel: left and right choose, a confirm press takes it.
+		void Choose(Journey& a_journey, const RE::InputEvent* a_event)
+		{
+			if (const auto* move = a_event->AsMouseMoveEvent()) {
+				a_journey.mouse += static_cast<float>(move->mouseInputX);
+				if (std::fabs(a_journey.mouse) >= kMouseStep) {
+					a_journey.selected = a_journey.mouse < 0.0f ? 0 : 1;
+					a_journey.mouse = 0.0f;
+				}
+				return;
+			}
+			const auto* button = a_event->AsButtonEvent();
+			if (!button || !button->IsDown()) return;
+			const auto code = button->GetIDCode();
+			switch (button->GetDevice()) {
+			case RE::INPUT_DEVICE::kKeyboard:
+				if (code == 0x1E || code == 0xCB) a_journey.selected = 0;       // A, left
+				else if (code == 0x20 || code == 0xCD) a_journey.selected = 1;  // D, right
+				else if (code == 0x12 || code == 0x1C) a_journey.confirmed = true;  // E, Enter
+				break;
+			case RE::INPUT_DEVICE::kMouse:
+				if (code == 0) a_journey.confirmed = true;
+				break;
+			case RE::INPUT_DEVICE::kGamepad:
+				if (code == 0x0004) a_journey.selected = 0;  // d-pad left
+				else if (code == 0x0008) a_journey.selected = 1;
+				else if (code == 0x1000) a_journey.confirmed = true;  // A
+				break;
+			default:
+				break;
+			}
+		}
+
 		struct InputHook
 		{
 			static RE::BSEventNotifyControl thunk(RE::MenuControls* a_this, RE::InputEvent* const* a_event, RE::BSTEventSource<RE::InputEvent*>* a_source)
 			{
 				// If the map has stopped updating (closed, or covered by another menu), never keep input locked.
 				if (!g_journey || Seconds(Clock::now() - g_journey->lastFrame) > 1.0f) return func(a_this, a_event, a_source);
-				if (Seconds(Clock::now() - g_journey->started) >= kSkipGuard) {
+				auto& journey = *g_journey;
+				if (journey.stage == Stage::kAsking) {
+					if (Seconds(Clock::now() - journey.asked) >= kChoiceGuard) {
+						for (auto* event = a_event ? *a_event : nullptr; event; event = event->next) Choose(journey, event);
+					}
+				} else if (journey.stage != Stage::kAnswering && Seconds(Clock::now() - journey.started) >= kSkipGuard) {
 					for (auto* event = a_event ? *a_event : nullptr; event; event = event->next) {
-						if (IsSkipPress(event)) g_journey->skip = true;
+						if (IsSkipPress(event)) journey.skip = true;
 					}
 				}
 				return RE::BSEventNotifyControl::kContinue;
@@ -766,6 +1123,13 @@ namespace MapJourney
 
 	void Poll()
 	{
+		if (g_checkSky && Clock::now() >= *g_checkSky) {
+			auto* ui = RE::UI::GetSingleton();
+			if (!g_journey && !g_pending && ui && !ui->IsMenuOpen(RE::MapMenu::MENU_NAME)) {
+				g_checkSky.reset();
+				ClearMapWeather();
+			}
+		}
 		if (!g_pending || g_pending->shown) return;
 		const float waited = Seconds(Clock::now() - g_pending->asked);
 		if (!g_pending->sent && !OpenMap()) {
@@ -803,6 +1167,7 @@ namespace MapJourney
 		}
 		if (!Seamless::Departed()) return false;
 		ArriveBehindMap();
+		g_checkSky = Clock::now() + std::chrono::milliseconds(1500);
 		g_journey.reset();
 		EndVisuals();
 		return true;

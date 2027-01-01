@@ -12,6 +12,7 @@ namespace Encounter
 		std::vector<Pool::Member> enemies;  // one entry per enemy
 		std::vector<fta::Point>   spots;    // same size or larger
 		float                     faceTo_x{ 0 }, faceTo_y{ 0 };
+		bool                      peaceful{ false };  // they are not sent into combat
 	};
 
 	[[nodiscard]] std::vector<RE::Actor*> Followers(RE::PlayerCharacter* a_player);

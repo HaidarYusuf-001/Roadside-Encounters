@@ -30,6 +30,7 @@ namespace Convoy
 		std::vector<Waiting>             g_waiting;
 		std::vector<RE::ObjectRefHandle> g_enemies;
 		RE::FormID                       g_destination{ 0 };  // where the ambushed carriage was going
+		Crew                             g_crew;              // what was left there
 		bool                             g_asking{ false };
 		void (*g_continue)(RE::FormID){ nullptr };
 
@@ -204,7 +205,7 @@ namespace Convoy
 			if (gap(cart, a_player) <= kCartSearch && (!main || gap(cart, a_player) < gap(main, a_player))) main = cart;
 		}
 		if (!main) {
-			logger::info("Carriage: no cart was found around the player, so none is left at the ambush.");
+			logger::info("Carriage: no cart was found around the player.");
 			return crew;
 		}
 		float land = 0.0f;
@@ -245,6 +246,21 @@ namespace Convoy
 		return crew;
 	}
 
+	namespace
+	{
+		void RemoveCopies()
+		{
+			for (const auto& made : g_made) {
+				if (auto* ref = RE::TESForm::LookupByID<RE::TESObjectREFR>(made.ref); ref && made.ref >= 0xFF000000) {
+					ref->Disable();
+					ref->SetDelete(true);
+				}
+			}
+			g_made.clear();
+			g_waiting.clear();
+		}
+	}
+
 	void Place(const Crew& a_crew, const std::vector<Spot>& a_spots, const std::vector<RE::ObjectRefHandle>& a_enemies,
 		RE::FormID a_destination)
 	{
@@ -253,6 +269,7 @@ namespace Convoy
 		auto* player = RE::PlayerCharacter::GetSingleton();
 		auto* world = player ? player->GetWorldspace() : nullptr;
 		if (a_crew.items.empty() || a_spots.empty() || !tes || !data || !world) return;
+		RemoveCopies();  // of an earlier ambush on the same ride
 
 		std::vector<RE::TESObjectREFR*> objects;
 		tes->ForEachReferenceInRange(player, 5000.0f, [&](RE::TESObjectREFR* a_ref) {
@@ -278,6 +295,7 @@ namespace Convoy
 
 		g_enemies = a_enemies;
 		g_destination = a_destination;
+		g_crew = a_crew;
 		const float s = std::sin(a_heading), c = std::cos(a_heading);
 		int         placed = 0, slot = 0;
 		for (const auto& item : a_crew.items) {
@@ -360,17 +378,12 @@ namespace Convoy
 		if (cell && cell->IsInteriorCell()) return;
 		// Everything was placed within a few hundred units of the first.
 		if (a_player->GetPosition().GetDistance(g_made.front().pos) < kRemoveDistance) return;
-		for (const auto& made : g_made) {
-			if (auto* ref = RE::TESForm::LookupByID<RE::TESObjectREFR>(made.ref); ref && made.ref >= 0xFF000000) {
-				ref->Disable();
-				ref->SetDelete(true);
-			}
-		}
 		logger::info("Carriage: the copies left at an ambush were removed.");
-		g_made.clear();
-		g_waiting.clear();
+		RemoveCopies();
 		g_destination = 0;
 	}
+
+	Crew Remembered() { return g_crew; }
 
 	void Install(void (*a_continue)(RE::FormID))
 	{
@@ -386,6 +399,7 @@ namespace Convoy
 	void Revert()
 	{
 		g_destination = 0;
+		g_crew = {};
 		g_asking = false;
 		g_made.clear();
 		g_waiting.clear();

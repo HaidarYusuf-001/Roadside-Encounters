@@ -42,6 +42,9 @@ namespace Convoy
 	void Place(const Crew& a_crew, const std::vector<Spot>& a_spots, const std::vector<RE::ObjectRefHandle>& a_enemies,
 		RE::FormID a_destination);
 
+	// The crew of the last Place, for carrying on from there; empty after loading a save.
+	[[nodiscard]] Crew Remembered();
+
 	// Activating one of the copies after the fight offers to carry on to the destination; a_continue does it.
 	void Install(void (*a_continue)(RE::FormID a_destination));
 

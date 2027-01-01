@@ -3,6 +3,7 @@
 #include <RE/E/ExtraMapMarker.h>
 #include <RE/M/MapMenuMarker.h>
 
+#include "FlatSheet.h"
 #include "Settings.h"
 
 namespace MapMarkers
@@ -31,10 +32,8 @@ namespace MapMarkers
 		}
 
 		// References of a child worldspace (a walled city) are shown at their place on the parent map.
-		RE::NiPoint3 OnMap(const RE::TESObjectREFR& a_ref, const RE::TESWorldSpace* a_map)
+		RE::NiPoint3 OnMap(RE::NiPoint3 pos, const RE::TESWorldSpace* world, const RE::TESWorldSpace* a_map)
 		{
-			auto        pos = a_ref.GetPosition();
-			const auto* world = a_ref.GetWorldspace();
 			for (int i = 0; world && world != a_map && i < 6; ++i) {
 				const auto& offset = world->worldMapOffsetData;
 				if (offset.mapScale > 0.0f) {
@@ -45,6 +44,11 @@ namespace MapMarkers
 				world = world->parentWorld;
 			}
 			return pos;
+		}
+
+		RE::NiPoint3 OnMap(const RE::TESObjectREFR& a_ref, const RE::TESWorldSpace* a_map)
+		{
+			return OnMap(a_ref.GetPosition(), a_ref.GetWorldspace(), a_map);
 		}
 
 		float Median(std::vector<float> a_values)
@@ -108,6 +112,71 @@ namespace MapMarkers
 			return true;
 		}
 
+		std::map<RE::FormID, float> g_measured;  // by map worldspace
+		RE::NiPoint3                g_lastCamera{};
+		int                         g_still{ 0 };
+
+		// What the game has on screen right now, as positions on the map and on the screen.
+		std::vector<Sample> Drawn(RE::MapMenu::RUNTIME_DATA2& a_data)
+		{
+			std::vector<Sample> out;
+			RE::GFxValue        array;
+			const auto          count = a_data.mapMarkers.size();
+			if (!ReadArray(a_data, array) || array.GetArraySize() < count * kStride) return out;
+			const auto* player = RE::PlayerCharacter::GetSingleton();
+			for (std::uint32_t i = 0; i < count; ++i) {
+				const auto& marker = a_data.mapMarkers[i];
+				// Places only: quest and custom markers are not drawn from their reference's position.
+				if (marker.type >= kQuestTarget) continue;
+				RE::GFxValue show, x, y;
+				array.GetElement(i * kStride, &show);
+				if (!((show.IsBool() && show.GetBool()) || (show.IsNumber() && show.GetNumber() != 0.0))) continue;
+				array.GetElement(i * kStride + 1, &x);
+				array.GetElement(i * kStride + 2, &y);
+				const auto ref = RE::TESObjectREFR::LookupByHandle(marker.ref);
+				if (!ref || ref.get() == player || !x.IsNumber() || !y.IsNumber()) continue;
+				out.push_back({ OnMap(*ref, a_data.worldSpace), static_cast<float>(x.GetNumber()), static_cast<float>(y.GetNumber()) });
+			}
+			return out;
+		}
+
+		// Finds the one height that explains where the game drew its icons. Only a flat map has one.
+		void Measure(RE::MapMenu::RUNTIME_DATA2& a_data, RE::NiCamera& a_lens)
+		{
+			const auto* world = a_data.worldSpace;
+			if (!world) return;
+			const auto samples = Drawn(a_data);
+			if (samples.size() < 8) return;
+			std::vector<float> errors;
+			auto               error = [&](float a_height) {
+				errors.clear();
+				for (const auto& sample : samples) {
+					auto point = sample.pos;
+					point.z = a_height;
+					float x = 0.0f, y = 0.0f;
+					errors.push_back(Project(a_lens, point, x, y) ? std::hypot(x - sample.x, y - sample.y) : 1.0f);
+				}
+				return Median(errors);
+			};
+			const float guess = world->worldMapOffsetData.mapOffsetZ > 1000.0f ? world->worldMapOffsetData.mapOffsetZ : 180000.0f;
+			const auto  fit = fta::SolvePlane(error, guess - 40000.0f, guess + 40000.0f);
+			if (!fit.certain || fit.error > 0.003f) return;
+			auto [it, added] = g_measured.try_emplace(world->GetFormID(), fit.height);
+			if (added || std::fabs(it->second - fit.height) > 200.0f) {
+				it->second = fit.height;
+				logger::info("Map sheet: the game draws its icons at height {:.0f} (from {} icons, error {:.4f}).", fit.height, samples.size(), fit.error);
+			}
+		}
+
+		// FlatMapMarkers SSE keeps the height it draws at in this file.
+		std::optional<float> FlatMarkerFile(const RE::TESWorldSpace& a_world)
+		{
+			std::ifstream file("Data/SKSE/Plugins/FlatMapMarkersSSE.json", std::ios::binary);
+			if (!file) return std::nullopt;
+			const std::string text((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
+			return fta::FlatMarkerHeight(text, a_world.editorID.c_str());
+		}
+
 		void ShowContainers(RE::MapMenu::RUNTIME_DATA2& a_data, bool a_icons)
 		{
 			for (const char* name : { "_markerContainer", "MarkerContainer" }) {
@@ -122,7 +191,40 @@ namespace MapMarkers
 		}
 	}
 
-	void Sync::Calibrate(RE::MapMenu::RUNTIME_DATA2& a_data, RE::NiCamera& a_lens, float a_sheetHeight)
+	float SheetHeight(const RE::TESWorldSpace* a_world)
+	{
+		if (!a_world) return 0.0f;
+		const float offset = a_world->worldMapOffsetData.mapOffsetZ;
+		const float own = offset > 1000.0f ? offset : 0.0f;
+		if (const float set = Settings::Get().mapSheetHeight; set != 0.0f && own > 0.0f) {
+			logger::info("Map sheet: height {:.0f} from fMapSheetHeight.", set);
+			return set;
+		}
+		if (const auto it = g_measured.find(a_world->GetFormID()); it != g_measured.end()) {
+			logger::info("Map sheet: height {:.0f}, measured from the game's icons.", it->second);
+			return it->second;
+		}
+		if (const auto file = FlatMarkerFile(*a_world)) {
+			logger::info("Map sheet: height {:.0f} from FlatMapMarkersSSE.json.", *file);
+			return *file;
+		}
+		if (own > 0.0f) logger::info("Map sheet: height {:.0f} from the worldspace (not measured yet).", own);
+		return own;
+	}
+
+	void Observe(RE::MapMenu::RUNTIME_DATA2& a_data, RE::NiCamera& a_lens)
+	{
+		if (a_lens.world.translate.GetSquaredDistance(g_lastCamera) > 1.0f) {
+			g_lastCamera = a_lens.world.translate;
+			g_still = 0;
+			return;
+		}
+		// Once per rest, a few frames in; again later in case the icons arrived late.
+		++g_still;
+		if (g_still == 12 || g_still == 90) Measure(a_data, a_lens);
+	}
+
+	void Sync::Calibrate(RE::MapMenu::RUNTIME_DATA2& a_data, RE::NiCamera& a_lens, float a_sheetHeight, const Moved& a_moved)
 	{
 		anchors.clear();
 		const auto  count = a_data.mapMarkers.size();
@@ -140,6 +242,10 @@ namespace MapMarkers
 			const auto ref = RE::TESObjectREFR::LookupByHandle(marker.ref);
 			if (!ref || ref.get() == player || marker.type == kYouAreHere) continue;
 			anchor.pos = OnMap(*ref, a_data.worldSpace);
+			if (a_moved.ref && ref->GetFormID() == a_moved.ref) {
+				const auto* world = RE::TESForm::LookupByID<RE::TESWorldSpace>(a_moved.world);
+				anchor.pos = OnMap(a_moved.pos, world ? world : ref->GetWorldspace(), a_data.worldSpace);
+			}
 			// Locations on the player's map and the player's own pin. No quest markers during the journey.
 			const auto* extra = ref->extraList.GetByType<RE::ExtraMapMarker>();
 			const bool  quest = marker.type == kQuestTarget || marker.type == kQuestTargetDoor;
@@ -175,7 +281,11 @@ namespace MapMarkers
 		// What the game has drawn can refine it, but only if it is up to date. It often is not: the game
 		// stops updating the icons while the confirmation is open.
 		float best = 0.015f;
-		for (const auto& model : { std::pair{ ownHeight, height }, std::pair{ true, 0.0f }, std::pair{ false, a_data.playerMarkerPosition.z } }) {
+		// On a flat map sheet the icons must stay on the sheet: any other height would let them swim against
+		// the paper when the camera moves. Only their 2D placement may then be fitted.
+		std::vector<std::pair<bool, float>> models{ { ownHeight, height } };
+		if (a_sheetHeight <= 0.0f) models.insert(models.end(), { { true, 0.0f }, { false, a_data.playerMarkerPosition.z } });
+		for (const auto& model : models) {
 			std::vector<std::pair<float, float>> xs, ys;
 			for (const auto& sample : samples) {
 				auto point = sample.pos;
@@ -185,7 +295,9 @@ namespace MapMarkers
 				xs.emplace_back(x, sample.x);
 				ys.emplace_back(y, sample.y);
 			}
-			if (xs.size() < 5) continue;
+			// On a flat sheet the height is already the one the game uses; stretching the result on top of
+			// that would only make the icons drift.
+			if (a_sheetHeight > 0.0f || xs.size() < 5) continue;
 			float sx = 1.0f, tx = 0.0f, sy = 1.0f, ty = 0.0f;
 			FitAxis(xs, sx, tx);
 			FitAxis(ys, sy, ty);

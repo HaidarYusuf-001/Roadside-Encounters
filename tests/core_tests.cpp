@@ -1,5 +1,9 @@
 // Offline tests for the pure road core. Builds synthetic ESM/ESP/ESL files and runs the real parser.
 //   g++ -std=c++23 -O2 -I../src core_tests.cpp ../src/{PluginIndex,RoadDatabase,RoadRouter}.cpp -lz -o core_tests
+#include "FlatSheet.h"
+#include "IniFile.h"
+#include "PackRules.h"
+#include "Theme.h"
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -498,6 +502,86 @@ int main()
 		for (const char* name : { "WolfRace", "Sabre Cat", "Cowardly Bandit", "WelkinRace", "FrostbiteSpiderRace", "Sharefang", "" }) {
 			CHECK(!fta::NameHasWord(name, passive));
 		}
+	}
+
+	{
+		// The files other mods write.
+		const auto ini = fta::ParseIni("\xEF\xBB\xBF; c\n[A]\nx = 1 ; note\nx=2\ncolor = #FF8000\nbad = zz\ntext = a;b\n");
+		CHECK(ini.size() == 1);
+		CHECK(ini[0].Number("X", 0.0f) == 2.0f);
+		CHECK(ini[0].Color("color", 1) == 0xFF8000u);
+		CHECK(ini[0].Color("bad", 7) == 7u);
+		CHECK(ini[0].Text("text") == "a;b");
+
+		const auto theme = Theme::Parse("[Colors]\npanel = 010203\npanelAlpha = 500\n[Text]\nrun = Lari\n[Spotlight]\nenabled = no\n");
+		CHECK(theme.panel == 0x010203u);
+		CHECK(theme.panelAlpha == 100.0f);
+		CHECK(theme.runLabel == "Lari");
+		CHECK(!theme.spotlight);
+
+		std::vector<std::string> problems;
+		const auto packs = fta::ParsePack(
+			"[Encounter.Mod.A]\ntype = ambush\nactor = Skyrim.esm|0x1 * 3\nactor = B\ntime = night\nminLevel = 10\narea = 100, -200, 50\nglobal = G >= 2\n"
+			"[Encounter.Mod.Story]\ntype = event\ntrigger = always\nchance = 0\npriority = 5\n"
+			"[Encounter.Mod.Empty]\ntype = ambush\n"
+			"[Encounter.Mod.Bad]\nactor = B\nglobal = nonsense\n"
+			"[Other]\nx = 1\n",
+			"t.ini", problems);
+		CHECK(packs.size() == 2);
+		CHECK(problems.size() == 2);
+		if (packs.size() == 2) {
+			const auto& a = packs[0];
+			CHECK(a.id == "Mod.A" && a.actors.size() == 2 && a.actors[0].count == 3 && a.actors[0].spec == "Skyrim.esm|0x1");
+			CHECK(a.hasArea && a.y == -200.0f && a.globals.size() == 1 && a.globals[0].op == 5);
+			fta::PackContext context{ true, 12, 100.0f, -190.0f, true };
+			CHECK(fta::FitsTrip(a, context));
+			context.night = false;
+			CHECK(!fta::FitsTrip(a, context));
+			context.night = true;
+			context.ambushRolled = false;
+			CHECK(!fta::FitsTrip(a, context));
+			CHECK(fta::FitsTrip(packs[1], context));
+			context.ambushRolled = true;
+			context.level = 5;
+			CHECK(!fta::FitsTrip(a, context));
+			std::mt19937 rng(1);
+			std::vector<const fta::PackEncounter*> both{ &packs[0], &packs[1] };
+			for (int i = 0; i < 50; ++i) CHECK(fta::PickPack(both, rng) == 0);  // the other one's chance is 0
+		}
+		CHECK(fta::Compare(2.0f, 3, 2.0f));
+		CHECK(!fta::Compare(2.0f, 2, 2.0f));
+
+		const std::vector<fta::Threat> two{ {}, {} };
+		CHECK(fta::RunChance(two, 70, false) == 70);
+		CHECK(fta::RunChance(two, 70, true) == 60);
+		CHECK(fta::RunChance({ { true, false, false, false }, {} }, 70, false) == 45);
+		CHECK(fta::RunChance({ { false, false, true, false } }, 70, false) == 35);
+		CHECK(fta::RunChance({ { false, false, false, true } }, 90, false) == 15);
+		CHECK(fta::RunChance(std::vector<fta::Threat>(9), 10, true) == 5);
+	}
+
+	{
+		// The flat map's height: from another mod's file, and from what the game drew.
+		const char* json = "{ \"whiteListedWorldSpaces\": [ { \"name\": \"a\", \"editorID\": \"Tamriel\", \"markerHeight\": 180000, \"enabled\": true },"
+		                   " { \"name\": \"b\", \"editorID\": \"DLC2SolstheimWorld\", \"markerHeight\": 5.5e4, \"enabled\": false } ] }";
+		CHECK(fta::FlatMarkerHeight(json, "tamriel") == 180000.0f);
+		CHECK(!fta::FlatMarkerHeight(json, "DLC2SolstheimWorld"));
+		CHECK(!fta::FlatMarkerHeight(json, "Blackreach"));
+		CHECK(!fta::FlatMarkerHeight("{", "Tamriel"));
+
+		// A camera straight above (0,0) at 310000, icons drawn at 180000.
+		const float points[][2]{ { 40000, 10000 }, { -60000, 20000 }, { 10000, -50000 }, { -30000, -30000 }, { 55000, 35000 }, { 5000, 45000 }, { -45000, 5000 }, { 25000, -20000 } };
+		auto screen = [](float a_value, float a_height) { return 0.5f + a_value / (310000.0f - a_height) * 0.9f; };
+		auto error = [&](float a_height) {
+			std::vector<float> all;
+			for (const auto& p : points) all.push_back(std::hypot(screen(p[0], a_height) - screen(p[0], 180000.0f), screen(p[1], a_height) - screen(p[1], 180000.0f)));
+			std::sort(all.begin(), all.end());
+			return all[all.size() / 2];
+		};
+		const auto fit = fta::SolvePlane(error, 144073.0f, 224073.0f);
+		CHECK(std::fabs(fit.height - 180000.0f) < 50.0f);
+		CHECK(fit.certain);
+		CHECK(!fta::SolvePlane([](float) { return 0.0f; }, 0.0f, 1000.0f).certain);
 	}
 
 	std::printf("%s (%d failures)\n", g_failures ? "FAILED" : "all core tests passed", g_failures);

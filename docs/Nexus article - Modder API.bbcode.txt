@@ -1,0 +1,115 @@
+[size=5][b]Roadside Encounters - Modder's guide (API version 1)[/b][/size]
+
+Applies to Roadside Encounters 0.10.1. [b]This API is new and has not yet been tested in game.[/b] Please report what does not work.
+
+There are four ways in:
+[list=1]
+[*][b]Encounter files[/b] (no scripting, no plugin): your own ambushes and roadside events.
+[*][b]Papyrus functions[/b]: switch encounters on and off, force one, ask about the journey.
+[*][b]ModEvents[/b]: react to what happens.
+[*][b]C++ API[/b] for SKSE plugins.
+[/list]
+
+[size=4][b]1. Encounter files[/b][/size]
+Put a file named after your mod in [font=Courier New]Data/SKSE/Plugins/RoadsideEncounters/Encounters/[/font], for example [font=Courier New]MyMod.ini[/font]. Every section [font=Courier New][Encounter.YourId][/font] is one encounter. Prefix ids with your mod's name. Files are read once when the game starts; problems are written to [font=Courier New]RoadsideEncounters.log[/font].
+
+[code]
+[Encounter.MyMod.Toll]
+type = ambush
+chance = 30
+title = A toll on the road
+text = Armed men block the way.
+actor = MyMod.esp|0x000801
+actor = MyMod.esp|0x000802 * 3
+time = day
+minLevel = 10
+global = MyMod_TollPaid == 0
+
+[Encounter.MyMod.Courier]
+type = event
+trigger = always
+chance = 15
+once = true
+hostile = false
+title = A wounded courier
+text = Someone lies by the road, clutching a satchel.
+actor = MyMod.esp|0x000810
+stopLabel = Help
+continueLabel = Ride past
+quest = MyMod.esp|0x000900
+minStage = 10
+maxStage = 20
+[/code]
+
+[b]Kinds[/b]
+[list]
+[*][font=Courier New]type = ambush[/font] (default): replaces the random enemy group. The player may choose Run or Fight on the map.
+[*][font=Courier New]type = event[/font]: the player chooses Stop (arrive at that spot, your actors are placed) or Continue. Events only happen when the animated journey is on, and may have no actors.
+[*][font=Courier New]trigger = ambush[/font] (default): considered only when the mod rolled an ambush. [font=Courier New]trigger = always[/font]: rolls on every eligible trip.
+[/list]
+
+[b]Keys[/b]
+[list]
+[*][font=Courier New]actor[/font] = Plugin.esp|0xLocalFormID (NPC or leveled NPC), optionally [font=Courier New]* count[/font] (1-12). Repeatable, 16 actors at most. ESL-flagged plugins work. If one actor line cannot be found, the whole encounter is skipped and logged. A unique NPC is copied, not moved.
+[*][font=Courier New]chance[/font] percent (default 100). [font=Courier New]priority[/font]: higher is tried first; equal priorities are tried in random order; the first whose roll passes wins.
+[*][font=Courier New]once[/font] = true: never again after the player has had it (saved with the game).
+[*][font=Courier New]enabled[/font] = false: off until a script switches it on.
+[*][font=Courier New]hostile[/font] = false: your actors are not sent into combat.
+[*][font=Courier New]canRun[/font] = false: running always fails. [font=Courier New]runChance[/font] = 0-100: fixed chance instead of the computed one.
+[*][font=Courier New]title[/font], [font=Courier New]text[/font], [font=Courier New]stopLabel[/font], [font=Courier New]continueLabel[/font]: panel texts. Empty ones come from the theme.
+[/list]
+
+[b]Conditions[/b] (all must hold)
+[list]
+[*][font=Courier New]time[/font] = any | day | night
+[*][font=Courier New]minLevel[/font], [font=Courier New]maxLevel[/font]
+[*][font=Courier New]worldspace[/font] = Skyrim.esm|0x0000003C
+[*][font=Courier New]area[/font] = x, y, radius (game units, around the place of the encounter)
+[*][font=Courier New]global[/font] = EditorID >= 1 (operators == != < <= > >=; repeatable)
+[*][font=Courier New]quest[/font] = Plugin.esp|0xID with [font=Courier New]minStage[/font] / [font=Courier New]maxStage[/font] (the quest's current stage)
+[/list]
+
+Trips that are too short, and trips the mod does not touch (teleport spells), have no encounters at all, not even [font=Courier New]trigger = always[/font] ones.
+
+[size=4][b]2. Papyrus[/b][/size]
+Script [font=Courier New]RoadsideEncounters[/font] (source and compiled file ship with the mod). Call these only when the mod is installed.
+[code]
+int Function GetVersion() global native
+bool Function SetEncounterEnabled(string asId, bool abEnabled) global native
+bool Function ForceNextEncounter(string asId) global native    ; "" = ordinary ambush
+Function SetNextTripSafe() global native
+bool Function IsJourneyActive() global native
+bool Function IsEncounterDone(string asId) global native
+Function ResetEncounter(string asId) global native
+[/code]
+Switched-on/off and done states are saved with the game. A forced or safe next trip is not saved. To detect the mod without script errors: [font=Courier New]SKSE.GetPluginVersion("RoadsideEncounters") > -1[/font].
+
+[size=4][b]3. ModEvents[/b][/size]
+[code]
+Event OnInit()
+    RegisterForModEvent("RSE_EncounterStarted", "OnEncounter")
+EndEvent
+
+Event OnEncounter(string asEvent, string asId, float afCount, Form akSender)
+    ; asId is "" for a random ambush
+EndEvent
+[/code]
+Register again after each load, as with any ModEvent.
+[list]
+[*][font=Courier New]RSE_EncounterStarted[/font]: the player arrived at it. strArg = id, numArg = number of actors.
+[*][font=Courier New]RSE_EncounterEscaped[/font]: the player ran away. strArg = id.
+[*][font=Courier New]RSE_EventChoice[/font]: strArg = id, numArg = 1 stop, 0 continue.
+[*][font=Courier New]RSE_JourneyStarted[/font]: numArg = length in seconds. [font=Courier New]RSE_JourneyEnded[/font].
+[/list]
+
+[size=4][b]4. C++ API[/b][/size]
+Copy [font=Courier New]include/RoadsideEncountersAPI.h[/font] (MIT licence) from the source into your plugin and ask after [font=Courier New]kPostPostLoad[/font]:
+[code]
+#include <windows.h>
+#include "RoadsideEncountersAPI.h"
+
+if (auto* rse = RoadsideEncounters::Request()) {
+    rse->ForceNextEncounter("MyMod.Toll");
+}
+[/code]
+[font=Courier New]Request()[/font] is declared only when windows.h has been included. With CommonLibSSE-NG and no windows.h, call the exported [font=Courier New]RequestRoadsideEncountersAPI(1)[/font] through [font=Courier New]REX::W32::GetModuleHandleW[/font] and [font=Courier New]GetProcAddress[/font] yourself. The interface also has [font=Courier New]SetUiHidden(mask)[/font] to take over parts of the journey screen (see the UI guide).

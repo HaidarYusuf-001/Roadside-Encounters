@@ -146,7 +146,7 @@ namespace Encounter
 			}
 			const auto now = Clock::now();
 			g_spawned.push_back(handle);
-			g_pending.push_back({ handle, now + std::chrono::milliseconds(1200 + 250 * spawned), now + std::chrono::seconds(20) });
+			if (!a_plan.peaceful) g_pending.push_back({ handle, now + std::chrono::milliseconds(1200 + 250 * spawned), now + std::chrono::seconds(20) });
 			++spawned;
 			logger::info("Spawned '{}' ({}) level {} ref {:08X} base {:08X} at ({:.0f}, {:.0f}, {:.0f}).", actor->GetName() ? actor->GetName() : "?",
 				Pool::ToString(a_plan.enemies[i].cat), actor->GetLevel(), actor->GetFormID(), base->GetFormID(), pos.x, pos.y, pos.z);

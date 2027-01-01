@@ -1,4 +1,4 @@
-# Roadside Encounters 0.9.4
+# Roadside Encounters 0.10.1
 
 An SKSE plugin for Skyrim SE/AE: fast travel (map click or carriage) can be interrupted by enemies on the road.
 
@@ -17,13 +17,27 @@ Otherwise, fast travel behaves as usual.
 
 **Marker icons** are moved with the camera. Where the game's own drawing can be matched it is used; otherwise the mod's projection places them.
 
-**Ambushed carriages.** The cart, horse, guards and the driver (not one added by a carriage mod) that stood around you are copied onto the road short of the ambush, and the guards fight. The originals stay in town. The copies cannot be hired: after the fight, activate the copied driver or horse to carry on to your destination (the ordinary way, with a loading screen). The copies are removed once you are far away. Which objects count as the cart and crew is a guess from their models, names and plugin; the log lists what was found.
+**Ambushed carriages.** The cart, horse, guards and the driver (not one added by a carriage mod) that stood around you are copied onto the road short of the ambush, and the guards fight. The originals stay in town. The copies cannot be hired: after the fight, activate the copied driver or horse to carry on to your destination. That is like hiring it again from where you stand, without paying: the map journey (if on), a new roll for the rest of the road, and no travel pack (Journeyman) is used up. The copies are removed once you are far away. Which objects count as the cart and crew is a guess from their models, names and plugin; the log lists what was found.
+
+**Run or fight, and the journey screen.** On the journey an ambush is announced; choose with A/D, arrows, mouse movement or D-pad, and confirm with E, Enter, click or A. See `docs/` for the theme file and the modder API.
+
+**0.11.0 has not been tested in game.**
 
 The three engine patches that keep the unpaused map drawing correctly follow [Skyrim Souls RE](https://github.com/Vermunds/SkyrimSoulsRE) by Vermunds (GPL-3.0-or-later).
 
 **Starting inside a walled city**, the route begins at that city's fast travel point (or its gate).
 
 **With Sky Above**, the camera flies straight to the encounter point without a loading screen, and enemies appear once the camera has landed and you have control again. Trips that Sky Above does not fly (from inside a city or interior, across worldspaces, too far) still use a single loading screen. This was written against the Sky Above 1.2.0 source and has **not been tested in game**.
+
+## What has been checked
+
+| Checked | Not checked yet |
+|---|---|
+| Plugin reader, road database, cache, router, spot and enemy group selection: automated tests with mock plugin files | **Never compiled with MSVC or linked into a DLL** |
+| All files type-check against the CommonLibSSE-NG v22.4.0 headers (with clang) | **Never run in game** |
+| | The database has never been built from `Skyrim.esm` or a real load order |
+
+Treat this as a test version and follow the test order below.
 
 ## Build
 
@@ -38,6 +52,7 @@ For the in-game menu, copy the `lib/skse-mcp` folder from your old project so th
 ## Install
 
 - Copy `RoadsideEncounters.dll` and `RoadsideEncounters.ini` to `Data/SKSE/Plugins/`.
+- Copy the contents of `mod/` into `Data/` (theme, example encounters, Papyrus script).
 - **Remove `FastTravelAmbush.dll`** if it is installed. Both would intercept fast travel.
 - The old `Data/SKSE/Plugins/FastTravelAmbush/` folder is no longer used and can be deleted. With MO2, also check the **overwrite** folder.
 
@@ -84,7 +99,7 @@ If something goes wrong, turn on *Trace travel events* and *Detailed log*, repea
 - **Database** is read directly from all active plugins without loading cells, then stored in `RoadData.bin`. It is rebuilt automatically when the load order changes.
 - **Enemies** are taken from the hostile actors that plugins (vanilla and mods) place around the encounter point.
 - **Passive wildlife** is filtered by the words in race and creature names (`sPassiveCreatures`, editable), by races that cannot leave the water, and by cowardly AI. A modded creature with an unusual name and aggressive AI can slip through: add a word from its name to the list. Entries in `sFallbackPool` are not filtered.
-- **Carriages** are intercepted through the Papyrus function `Game.FastTravel`, with `PositionPlayerEvent` as a fallback.
+- **Carriages** are intercepted through the Papyrus function `Game.FastTravel`, with `PositionPlayerEvent` as a fallback. Teleport spells and powers use the same function and are left alone: a call counts as a carriage ride only if no magic effect script made it and a horse and cart are near you (or the calling script is named like a carriage script).
 
 ## Limitations
 

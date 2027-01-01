@@ -208,16 +208,45 @@ namespace Pool
 			return slot;
 		}
 
-		// "Plugin.esp|0x123456", or an editor ID where a mod keeps them loaded.
-		RE::TESForm* LookupSpec(const std::string& a_spec)
+		// How hard something is to run from: by the size of its race and by its name. A leveled list counts as
+		// the worst it can turn into.
+		fta::Threat ThreatOf(RE::TESForm* a_form, int a_depth)
 		{
-			const auto bar = a_spec.find('|');
-			if (bar == std::string::npos) return RE::TESForm::LookupByEditorID(a_spec);
-			auto* data = RE::TESDataHandler::GetSingleton();
-			auto  plugin = a_spec.substr(0, bar);
-			while (!plugin.empty() && plugin.back() == ' ') plugin.pop_back();
-			const auto local = static_cast<RE::FormID>(std::strtoul(a_spec.c_str() + bar + 1, nullptr, 16));
-			return data && local ? data->LookupForm(local & 0x00FFFFFF, plugin) : nullptr;
+			fta::Threat out;
+			if (!a_form || a_depth > 4) return out;
+			auto merge = [&](const fta::Threat& t) {
+				out.fast = out.fast || t.fast;
+				out.large = out.large || t.large;
+				out.huge = out.huge || t.huge;
+			};
+			auto* list = a_form->As<RE::TESLevCharacter>();
+			if (auto* npc = a_form->As<RE::TESNPC>()) {
+				list = npc->baseTemplateForm ? npc->baseTemplateForm->As<RE::TESLevCharacter>() : nullptr;
+				const bool fromList = list && npc->actorData.templateUseFlags.any(RE::ACTOR_BASE_DATA::TEMPLATE_USE_FLAG::kTraits);
+				if (!fromList) {
+					list = nullptr;
+					const auto& settings = Settings::Get();
+					auto*       race = npc->GetRace();
+					const char* names[]{ npc->GetName(), race ? race->GetFormEditorID() : nullptr, race ? race->GetName() : nullptr };
+					for (const char* name : names) {
+						if (!name) continue;
+						out.fast = out.fast || fta::NameHasWord(name, settings.fastCreatures);
+						out.huge = out.huge || fta::NameHasWord(name, settings.hugeCreatures);
+					}
+					if (race) {
+						const auto size = race->data.raceSize.get();
+						out.large = size == RE::RACE_SIZE::kLarge;
+						out.huge = out.huge || size == RE::RACE_SIZE::kExtraLarge;
+					}
+				}
+			}
+			if (list) {
+				const std::size_t count = std::min<std::size_t>(list->numEntries, 32);
+				for (std::size_t i = 0; i < count && i < list->entries.size(); ++i) {
+					merge(ThreatOf(list->entries[static_cast<std::uint32_t>(i)].form, a_depth + 1));
+				}
+			}
+			return out;
 		}
 
 		struct Candidate
@@ -267,6 +296,29 @@ namespace Pool
 		}
 	}
 
+	RE::TESForm* Lookup(const std::string& a_spec)
+	{
+		const auto bar = a_spec.find('|');
+		if (bar == std::string::npos) return RE::TESForm::LookupByEditorID(a_spec);
+		auto* data = RE::TESDataHandler::GetSingleton();
+		auto  plugin = a_spec.substr(0, bar);
+		while (!plugin.empty() && plugin.back() == ' ') plugin.pop_back();
+		const auto local = static_cast<RE::FormID>(std::strtoul(a_spec.c_str() + bar + 1, nullptr, 16));
+		return data && local ? data->LookupForm(local & 0x00FFFFFF, plugin) : nullptr;
+	}
+
+	std::optional<Member> Describe(RE::TESForm* a_form)
+	{
+		if (!a_form || !(a_form->Is(RE::FormType::NPC) || a_form->Is(RE::FormType::LeveledNPC))) return std::nullopt;
+		const auto& traits = Analyze(a_form, 0);
+		const char* own = a_form->GetName();
+		std::string name = !traits.name.empty() ? traits.name : (own && *own ? std::string(own) : std::format("{:08X}", a_form->GetFormID()));
+		Member      member{ a_form->GetFormID(), traits.cat, std::move(name), {} };
+		member.threat = ThreatOf(a_form, 0);
+		member.threat.dragon = member.cat == Category::Dragon;
+		return member;
+	}
+
 	const char* ToString(Category a_cat)
 	{
 		switch (a_cat) {
@@ -314,7 +366,7 @@ namespace Pool
 		}
 		if (group.empty()) {
 			for (const auto& spec : settings.fallbackPool) {
-				auto* form = LookupSpec(spec);
+				auto* form = Lookup(spec);
 				if (!form || !(form->Is(RE::FormType::NPC) || form->Is(RE::FormType::LeveledNPC))) {
 					logger::warn("sFallbackPool: '{}' is not a loaded NPC or leveled NPC (write it as Plugin.esp|0x123456).", spec);
 					continue;
@@ -330,7 +382,10 @@ namespace Pool
 			auto* form = RE::TESForm::LookupByID(id);
 			if (!form) continue;
 			const auto& traits = Analyze(form, 0);
-			out.push_back({ id, traits.cat, traits.name.empty() ? std::format("{:08X}", id) : traits.name });
+			Member member{ id, traits.cat, traits.name.empty() ? std::format("{:08X}", id) : traits.name, {} };
+			member.threat = ThreatOf(form, 0);
+			member.threat.dragon = traits.cat == Category::Dragon;
+			out.push_back(std::move(member));
 		}
 		logger::info("Pool: {} candidate type(s) within {:.0f} units (level range {:.0f}-{:.0f}), {} chosen.", group.size(), radius / 2.0f, lo, hi, out.size());
 		return out;

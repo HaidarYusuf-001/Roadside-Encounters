@@ -1,3 +1,4 @@
+#include "Api.h"
 #include "Menu.h"
 #include "Roads.h"
 #include "Settings.h"
@@ -32,6 +33,7 @@ namespace
 			Travel::ReloadSettingsFromIni();
 			Roads::Start();  // background; loads the cache or reads the plugins
 			Travel::Install();
+			Api::LoadPacks();
 			RE::ScriptEventSourceHolder::GetSingleton()->AddEventSink(EndSink::GetSingleton());
 			Menu::Register();  // retry in case the framework was not ready at kPostLoad
 			logger::info("Ready. enabled={}, dryRun={}.", Settings::Get().enabled, Settings::Get().dryRun);
@@ -50,6 +52,8 @@ namespace
 SKSEPluginLoad(const SKSE::LoadInterface* a_skse)
 {
 	SKSE::Init(a_skse, { .trampoline = true, .trampolineSize = 64 });
+
+	Api::Install();
 
 	const auto* plugin = SKSE::PluginDeclaration::GetSingleton();
 	logger::info("{} v{} loaded.", plugin->GetName(), plugin->GetVersion().string("."));

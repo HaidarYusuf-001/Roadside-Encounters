@@ -224,6 +224,9 @@ namespace Menu
 			Check("Animated journey on the map", &d.mapJourney,
 				"A traveller walks the road on the world map while the destination loads behind it, so there is no loading screen (there still is one when mounted or going into or out of a walled city). Press Tab, Esc, E, click, A or B to skip.");
 			ImGuiMCP::BeginDisabled(!d.mapJourney);
+			Check("No loading screen", &d.mapJourneySeamless,
+				"Moves you behind the map while the traveller walks. Turn off if the game freezes as the journey starts.");
+			Check("Fixed zoom", &d.mapJourneyZoom, "Holds the map at the zoom below. Off: the camera only follows.");
 			Slider("Animation, short trips (seconds)", &d.mapJourneyMinSeconds, 2.0f, 30.0f, "%.0f", "");
 			Slider("Animation, long trips (seconds)", &d.mapJourneyMaxSeconds, 2.0f, 60.0f, "%.0f", "");
 			if (d.mapJourneyMaxSeconds < d.mapJourneyMinSeconds) d.mapJourneyMaxSeconds = d.mapJourneyMinSeconds;
@@ -231,6 +234,12 @@ namespace Menu
 			if (ImGuiMCP::SliderInt("Map icon size (%)", &d.mapJourneyMarkerScale, 100, 300)) g_dirty = true;
 			if (ImGuiMCP::Combo("Road ahead", &d.mapJourneyPathStyle, "Line\0Dashes\0Dots\0Rings\0Gold coins\0")) g_dirty = true;
 			if (ImGuiMCP::Combo("Traveller", &d.mapJourneyIcon, "Arrow\0Viking\0Helm\0")) g_dirty = true;
+			Check("Hide map icons during the journey", &d.mapJourneyHideMarkers, "Only the road and the traveller are shown.");
+			Check("Flat traveller marker", &d.mapJourneyFlat, "Drawn lying on the map, centred on the road. Off: the standing figures.");
+			Check("Ambush: run or fight", &d.ambushChoice, "The journey stops where the ambush waits and asks.");
+			if (ImGuiMCP::SliderInt("Chance to run away (%)", &d.runChance, 0, 100)) g_dirty = true;
+			Check("Lit circle round the traveller", &d.uiSpotlight, "The map outside it is shaded.");
+			Check("Show time passing", &d.uiClock, "Needs 'Travel takes time'.");
 			float colour[3]{ static_cast<float>((d.mapJourneyPathColor >> 16) & 0xFF) / 255.0f,
 				static_cast<float>((d.mapJourneyPathColor >> 8) & 0xFF) / 255.0f, static_cast<float>(d.mapJourneyPathColor & 0xFF) / 255.0f };
 			if (ImGuiMCP::ColorEdit3("Road colour", colour)) {

@@ -234,7 +234,9 @@ namespace Seamless
 		g_running = !g_souls;
 		Unpause(a_map);
 		// Make room first: the destination is loaded next to everything that is still in memory.
+		logger::info("Leaving ({:.0f}, {:.0f}); freeing the areas in memory.", player->GetPosition().x, player->GetPosition().y);
 		if (auto* tes = RE::TES::GetSingleton()) tes->PurgeBufferedCells();
+		logger::info("Moving the player.");
 		Encounter::BeginImmunity(player);
 		player->data.angle.z = landing->GetAngleZ();
 		Place(player, target, true);

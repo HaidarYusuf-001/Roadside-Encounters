@@ -1,0 +1,54 @@
+[size=6][b]Roadside Encounters[/b][/size]
+[i]Fast travel is a journey. Things can happen on the way.[/i]
+
+When you fast travel (map or carriage), the mod works out the route along the roads and may stop you on it: enemies that belong to that country, waiting where the road really goes. Your destination is moved to that spot before the game loads, so the ambush costs no extra loading screen.
+
+[size=4][b]Features[/b][/size]
+[list]
+[*]Encounters only on roads, from your own load order, including modded creatures and NPCs
+[*]Enemies fit the habitat and time of day; harmless wildlife is left out
+[*]Night is more dangerous; difficulty, chance and group size are adjustable
+[*]Follower scaling, safety near camps and settlements, a few seconds of immunity on arrival
+[*]Optional: travel takes game time
+[*]Teleport spells are left alone
+[*]After an ambushed carriage, carry on from the scene for free, with the same risk as any ride
+[/list]
+
+[size=4][b]Animated journey (optional)[/b][/size]
+[list]
+[*]Your traveller crosses the world map along the road, flat on the map, in a circle of light
+[*]An ambush is announced, without telling you what is waiting: [b]Run or Fight[/b]. Fast, huge or numerous enemies are harder to escape
+[*]A clock shows the time passing
+[*]Optional: hide the map icons while you travel
+[*]In most cases no loading screen
+[/list]
+Turn it on under "Animated map journey" in the menu, or bMapJourney in the INI.
+
+[size=4][b]Requirements[/b][/size]
+[list]
+[*]Skyrim SE or AE, SKSE, Address Library
+[*]SKSE Menu Framework (optional, for the in-game menu)
+[*]No loading screen on the journey needs Skyrim 1.6.1130 or newer, or Skyrim Souls RE
+[/list]
+
+[size=4][b]Compatibility[/b][/size]
+[list]
+[*]No ESP, no edited records, no replaced interface files
+[*]Developed against a heavily modded list with a flat paper world map (FWMF) and carriage mods; other setups may behave differently
+[*]Sky Above: encounters work through its camera flight, the animated journey is off
+[*]Remove the older FastTravelAmbush.dll
+[/list]
+
+[size=4][b]For modders and UI authors[/b][/size]
+Your own ambushes and roadside events from a single INI file, Papyrus functions, ModEvents, a C++ API and a themable journey screen. See the Articles tab.
+
+[size=4][b]Status[/b][/size]
+This is an early version. Run/Fight, the clock, the flat traveller and the modder API are new and not yet proven in game. Use a backup save, and attach RoadsideEncounters.log to bug reports.
+
+[size=4][b]Credits and permissions[/b][/size]
+[list]
+[*]GPL-3.0-or-later; source available
+[*]Map drawing patches follow [url=https://github.com/Vermunds/SkyrimSoulsRE]Skyrim Souls RE[/url] by Vermunds
+[*]Built on CommonLibSSE-NG
+[*]The journey screen is inspired by Kingdom Come: Deliverance
+[/list]

@@ -5,6 +5,6 @@
 Not covered here: everything that needs the game (fast travel hooks, spawning, combat, menu).
 
 ```text
-g++ -std=c++23 -O1 -I ../src core_tests.cpp ../src/PluginIndex.cpp ../src/RoadDatabase.cpp ../src/RoadRouter.cpp ../src/Planner.cpp -lz -o core_tests
+g++ -std=c++23 -O1 -I ../src core_tests.cpp ../src/PluginIndex.cpp ../src/RoadDatabase.cpp ../src/RoadRouter.cpp ../src/Planner.cpp ../src/PackRules.cpp -lz -o core_tests
 ./core_tests
 ```

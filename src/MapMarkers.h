@@ -10,11 +10,26 @@
 
 namespace MapMarkers
 {
+	// The height of the flat map's paper in a worldspace, 0 for a 3D map: the fMapSheetHeight setting, else
+	// measured from the icons the game drew, else a flat-marker mod's own file, else the worldspace's data.
+	[[nodiscard]] float SheetHeight(const RE::TESWorldSpace* a_world);
+	// Call for a map the player is looking at (not during a journey). Measures the height while the camera
+	// rests, when the icons on screen are exactly those of this camera.
+	void Observe(RE::MapMenu::RUNTIME_DATA2& a_data, RE::NiCamera& a_lens);
+
+	// A reference that is somewhere else for the moment: its icon goes where it belongs.
+	struct Moved
+	{
+		RE::FormID   ref{ 0 };
+		RE::NiPoint3 pos{};
+		RE::FormID   world{ 0 };
+	};
+
 	class Sync
 	{
 	public:
 		// Call once, before the camera or the zoom has been touched.
-		void Calibrate(RE::MapMenu::RUNTIME_DATA2& a_data, RE::NiCamera& a_lens, float a_sheetHeight);
+		void Calibrate(RE::MapMenu::RUNTIME_DATA2& a_data, RE::NiCamera& a_lens, float a_sheetHeight, const Moved& a_moved = {});
 		// Every frame afterwards: places the icons for the camera as it is now.
 		void Update(RE::MapMenu::RUNTIME_DATA2& a_data, RE::NiCamera& a_lens);
 

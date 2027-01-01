@@ -514,6 +514,141 @@ namespace Art
 		}
 	}
 
+	namespace Detail
+	{
+		// Pieces seen from straight above, turned to the way of travel and centred on the point, so they read
+		// as part of the map: nothing stands up from it.
+		template <class Canvas>
+		struct Flat
+		{
+			Canvas& c;
+			Pt      at;
+			float   u, fx, fy;  // unit, and the way forward on screen
+
+			Pt P(float a_right, float a_ahead) const
+			{
+				return { at.x + u * (-fy * a_right + fx * a_ahead), at.y + u * (fx * a_right + fy * a_ahead) };
+			}
+			void Path(const std::vector<std::pair<float, float>>& a_points, bool a_close) const
+			{
+				const auto first = P(a_points.front().first, a_points.front().second);
+				c.Move(first.x, first.y);
+				for (const auto& [r, a] : a_points) {
+					const auto p = P(r, a);
+					c.Line(p.x, p.y);
+				}
+				if (a_close) c.Line(first.x, first.y);
+			}
+			void Shape(std::uint32_t a_color, const std::vector<std::pair<float, float>>& a_points, float a_line = 0.18f) const
+			{
+				c.Style(u * a_line, kInk, 100.0f);
+				c.Fill(a_color, 100.0f);
+				Path(a_points, true);
+				c.EndFill();
+			}
+			void Oval(std::uint32_t a_color, float a_right, float a_ahead, float a_wide, float a_long, float a_line = 0.18f) const
+			{
+				std::vector<std::pair<float, float>> points;
+				for (int i = 0; i < 14; ++i) {
+					const float a = kTau * static_cast<float>(i) / 14.0f;
+					points.emplace_back(a_right + a_wide * std::cos(a), a_ahead + a_long * std::sin(a));
+				}
+				Shape(a_color, points, a_line);
+			}
+			void Stroke(std::uint32_t a_color, float a_width, const std::vector<std::pair<float, float>>& a_points) const
+			{
+				c.Style(u * a_width, a_color, 100.0f);
+				Path(a_points, false);
+			}
+		};
+
+		template <class Canvas>
+		void FlatViking(const Flat<Canvas>& f)
+		{
+			// the pointer ahead, then the man from above: cloak, shield on the left, axe on the right, helm
+			f.Shape(kGold, { { 0.0f, 3.9f }, { 0.85f, 2.75f }, { -0.85f, 2.75f } });
+			f.Oval(kIvory, 0.0f, 0.0f, 2.6f, 2.6f, 0.28f);
+			f.Oval(kLeather, 0.0f, -0.15f, 1.9f, 1.25f);
+			f.Stroke(kLeatherDark, 0.42f, { { 1.55f, -0.6f }, { 1.6f, 1.85f } });
+			f.Shape(kSteel, { { 1.6f, 1.85f }, { 2.35f, 2.05f }, { 2.45f, 1.05f }, { 1.6f, 1.25f } });
+			f.Oval(kLeatherDark, -1.55f, 0.55f, 0.85f, 0.85f, 0.24f);
+			f.Oval(kSteel, -1.55f, 0.55f, 0.28f, 0.28f);
+			for (const float side : { -1.0f, 1.0f }) {
+				f.Shape(kGold, { { side * 0.6f, 0.35f }, { side * 1.3f, 0.75f }, { side * 1.25f, 1.6f }, { side * 0.95f, 0.95f }, { side * 0.55f, 0.75f } }, 0.12f);
+			}
+			f.Oval(kSteel, 0.0f, 0.2f, 0.82f, 0.9f);
+			f.Stroke(kDark, 0.16f, { { 0.0f, -0.65f }, { 0.0f, 1.05f } });
+		}
+
+		// Horse, cart and driver from above. a_stride below zero stands still.
+		template <class Canvas>
+		void FlatCarriage(const Flat<Canvas>& f, float a_stride)
+		{
+			const bool moving = a_stride >= 0.0f;
+			const float phase[4]{ 0.0f, kTau * 0.5f, kTau * 0.5f, 0.0f };
+			const float legs[4][2]{ { -0.55f, 3.4f }, { 0.55f, 3.4f }, { -0.55f, 1.7f }, { 0.55f, 1.7f } };
+			for (int i = 0; i < 4; ++i) {
+				const float swing = moving ? 0.6f * std::sin(a_stride + phase[i]) : 0.0f;
+				f.Stroke(kInk, 0.34f, { { legs[i][0] * 0.6f, legs[i][1] }, { legs[i][0] * 2.1f, legs[i][1] + swing } });
+			}
+			for (const float side : { -1.0f, 1.0f }) f.Stroke(kLeatherDark, 0.22f, { { side * 0.85f, -0.3f }, { side * 0.85f, 2.9f } });
+			f.Stroke(kHair, 0.3f, { { 0.0f, 1.4f }, { 0.0f, 0.7f } });
+			f.Oval(kLeather, 0.0f, 2.55f, 0.72f, 1.35f);
+			f.Oval(kLeather, 0.0f, 4.15f, 0.36f, 0.8f);
+			for (const float side : { -1.0f, 1.0f }) f.Shape(kLeather, { { side * 0.15f, 4.1f }, { side * 0.55f, 3.9f }, { side * 0.4f, 4.4f } }, 0.1f);
+			f.Stroke(kHair, 0.26f, { { 0.0f, 2.9f }, { 0.0f, 4.3f } });
+			// wheels, their rims turning
+			for (const float side : { -1.0f, 1.0f }) {
+				f.Shape(kLeatherDark, { { side * 1.45f, -3.9f }, { side * 1.95f, -3.9f }, { side * 1.95f, -1.4f }, { side * 1.45f, -1.4f } });
+				const float turn = moving ? std::fmod(a_stride * 0.25f, 1.0f) : 0.3f;
+				for (int i = 0; i < 3; ++i) {
+					const float at = -3.9f + 2.5f * (static_cast<float>(i) + turn) / 3.0f;
+					f.Stroke(kLeather, 0.12f, { { side * 1.45f, at }, { side * 1.95f, at } });
+				}
+			}
+			f.Shape(kLeather, { { -1.35f, -4.5f }, { 1.35f, -4.5f }, { 1.35f, -0.4f }, { -1.35f, -0.4f } }, 0.24f);
+			for (const float r : { -0.65f, 0.0f, 0.65f }) f.Stroke(kLeatherDark, 0.1f, { { r, -4.4f }, { r, -1.9f } });
+			// the driver on the front bench, reins to the horse
+			for (const float side : { -1.0f, 1.0f }) f.Stroke(kInk, 0.09f, { { side * 0.3f, -0.5f }, { side * 0.25f, 3.9f } });
+			f.Oval(kGrey, 0.0f, -1.15f, 0.95f, 0.55f);
+			f.Oval(kLeatherDark, 0.0f, -1.05f, 0.7f, 0.7f);
+			f.Oval(kLeather, 0.0f, -1.05f, 0.36f, 0.36f);
+		}
+
+		// A round token with a helm on it, upright like the map's own icons.
+		template <class Canvas>
+		void FlatHelm(const Flat<Canvas>& f)
+		{
+			f.Oval(kIvory, 0.0f, 0.0f, 2.5f, 2.5f, 0.28f);
+			std::vector<std::pair<float, float>> dome;
+			for (int i = 0; i <= 10; ++i) {
+				const float a = kTau * 0.5f * static_cast<float>(i) / 10.0f;
+				dome.emplace_back(-1.25f * std::cos(a), -0.35f + 1.55f * std::sin(a));
+			}
+			f.Shape(kSteel, dome);
+			f.Shape(kDark, { { -1.4f, -0.3f }, { 1.4f, -0.3f }, { 1.4f, -0.75f }, { -1.4f, -0.75f } });
+			f.Stroke(kDark, 0.4f, { { 0.0f, -0.7f }, { 0.0f, -1.6f } });
+			f.Stroke(kInk, 0.16f, { { 0.0f, -0.3f }, { 0.0f, 1.2f } });
+		}
+	}
+
+	// The traveller lying flat on the map. a_dx, a_dy is the direction of travel on screen.
+	template <class Canvas>
+	void FlatTraveller(Canvas& c, int a_icon, Pt a_at, float a_dx, float a_dy, float u, float a_stride)
+	{
+		float fx = a_dx, fy = a_dy;
+		if (const float length = std::hypot(fx, fy); length > 0.01f) {
+			fx /= length;
+			fy /= length;
+		} else {
+			fx = 0.0f;
+			fy = -1.0f;
+		}
+		if (a_icon == kCarriage) Detail::FlatCarriage(Detail::Flat<Canvas>{ c, a_at, u * 1.05f, fx, fy }, a_stride);
+		else if (a_icon == kAdventurer) Detail::FlatViking(Detail::Flat<Canvas>{ c, a_at, u * 1.1f, fx, fy });
+		else Detail::FlatHelm(Detail::Flat<Canvas>{ c, a_at, u * 1.1f, 0.0f, -1.0f });
+	}
+
 	// a_at is the point on the road; a_dx, a_dy the direction of travel on screen, used by the arrow. a_octant
 	// is the way a figure faces: 0 up the screen, then clockwise in eighths. a_stride drives the carriage's
 	// walk and is negative while it stands.

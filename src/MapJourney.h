@@ -7,6 +7,14 @@
 
 namespace MapJourney
 {
+	// What came of the choice on the journey screen.
+	struct Answer
+	{
+		bool                away{ false };      // the road goes on to the destination
+		bool                seamless{ false };  // ... and the player can still be moved behind the map
+		RE::ObjectRefHandle landing;
+	};
+
 	struct Plan
 	{
 		std::vector<RE::NiPoint3> path;        // the whole road to the destination
@@ -14,13 +22,31 @@ namespace MapJourney
 		RE::FormID                world{ 0 };  // worldspace the path lies in; the map must be showing it
 		bool                      encounter{ false };
 		bool                      carriage{ false };  // a hired cart: drawn as one
+		// A reference moved for this trip, and where it really is: its map icon stays there.
+		RE::FormID   movedRef{ 0 };
+		RE::NiPoint3 movedPos{};
+		RE::FormID   movedWorld{ 0 };
 		float                     seconds{ 8.0f };
 		float                     viewWidth{ 70000.0f };  // fixed zoom: game units across the screen
+		bool                      zoom{ true };           // place the camera for that; otherwise only pan
 
 		// Travel without a loading screen: where to put the player, and what to run after arriving.
 		bool                seamless{ false };
 		RE::ObjectRefHandle landing;
 		void (*arrived)(bool a_loaded){ nullptr };  // runs while the screen is black
+
+		// The panel at the stop: run or fight, or stop or continue for an event. Texts left empty come from
+		// the theme.
+		bool        choice{ false };
+		bool        event{ false };
+		bool        canRun{ true };
+		std::string title, body, stopLabel, continueLabel;
+		Answer (*answer)(bool a_moveOn){ nullptr };  // runs as a task
+
+		// The clock, when travel takes time (hours < 0: none).
+		float startHour{ 12.0f };
+		float hours{ -1.0f };      // to the stop
+		float fullHours{ -1.0f };  // to the destination
 	};
 
 	// Carries out the held-back travel the ordinary way (only for journeys that are not seamless).

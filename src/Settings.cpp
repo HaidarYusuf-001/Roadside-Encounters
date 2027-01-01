@@ -237,6 +237,15 @@ bool Settings::LoadFromIni()
 	flag("Features", "bInvulnerable", s.invulnerable);
 	real("Features", "fInvulnerableSeconds", s.invulnerableSeconds, 0.0f, 60.0f);
 	flag("Features", "bMapJourney", s.mapJourney);
+	flag("Features", "bMapJourneyNoLoadingScreen", s.mapJourneySeamless);
+	flag("Features", "bMapJourneyZoom", s.mapJourneyZoom);
+	flag("Features", "bMapJourneyFlatMarker", s.mapJourneyFlat);
+	flag("Features", "bMapJourneyHideMarkers", s.mapJourneyHideMarkers);
+	real("Features", "fMapSheetHeight", s.mapSheetHeight, 0.0f, 400000.0f);
+	flag("Features", "bAmbushChoice", s.ambushChoice);
+	whole("Features", "iRunChance", s.runChance, 0, 100);
+	flag("Features", "bJourneySpotlight", s.uiSpotlight);
+	flag("Features", "bJourneyClock", s.uiClock);
 	real("Features", "fMapJourneyMinSeconds", s.mapJourneyMinSeconds, 2.0f, 60.0f);
 	real("Features", "fMapJourneyMaxSeconds", s.mapJourneyMaxSeconds, s.mapJourneyMinSeconds, 60.0f);
 	whole("Features", "iMapJourneyPathStyle", s.mapJourneyPathStyle, 0, 4);
@@ -253,6 +262,8 @@ bool Settings::LoadFromIni()
 	flag("Pool", "bAllowOther", s.allowOther);
 	flag("Pool", "bAllowGiants", s.allowGiants);
 	s.passiveCreatures = ini.List("Pool", "sPassiveCreatures", s.passiveCreatures);
+	s.fastCreatures = ini.List("Pool", "sFastCreatures", s.fastCreatures);
+	s.hugeCreatures = ini.List("Pool", "sHugeCreatures", s.hugeCreatures);
 	real("Pool", "fScanRadius", s.scanRadius, 4000.0f, 60000.0f);
 	s.fallbackPool = ini.List("Pool", "sFallbackPool", s.fallbackPool);
 
@@ -327,6 +338,8 @@ void Settings::Save() const
 	Line(o, "bInvulnerable", B(invulnerable), "player and followers are immune right after an encounter arrival");
 	Line(o, "fInvulnerableSeconds", Num(invulnerableSeconds));
 	Line(o, "bMapJourney", B(mapJourney), "animate the trip on the world map (not with Sky Above)");
+	Line(o, "bMapJourneyNoLoadingScreen", B(mapJourneySeamless), "move behind the map; off: the game's loading screen after the animation");
+	Line(o, "bMapJourneyZoom", B(mapJourneyZoom), "hold the map at fMapJourneyViewWidth; off: only pan");
 	Line(o, "fMapJourneyMinSeconds", Num(mapJourneyMinSeconds), "short trips");
 	Line(o, "fMapJourneyMaxSeconds", Num(mapJourneyMaxSeconds), "the longest trips");
 	Line(o, "iMapJourneyPathStyle", std::to_string(mapJourneyPathStyle), "road ahead: 0 line, 1 dashes, 2 dots, 3 rings, 4 gold coins");
@@ -334,6 +347,13 @@ void Settings::Save() const
 	Line(o, "iMapJourneyPathColor", std::to_string(mapJourneyPathColor), "road colour as a number: red*65536 + green*256 + blue");
 	Line(o, "iMapJourneyMarkerScale", std::to_string(mapJourneyMarkerScale), "map icons during the journey, percent");
 	Line(o, "fMapJourneyViewWidth", Num(mapJourneyViewWidth), "zoom during the journey: game units across the screen, smaller is closer");
+	Line(o, "bMapJourneyHideMarkers", B(mapJourneyHideMarkers), "hide the map's icons while the journey is shown");
+	Line(o, "bMapJourneyFlatMarker", B(mapJourneyFlat), "the traveller lies flat on the map; off: the standing 3D figures");
+	Line(o, "fMapSheetHeight", Num(mapSheetHeight), "flat paper maps: height of the sheet; 0 finds it out (see the log: Map sheet)");
+	Line(o, "bAmbushChoice", B(ambushChoice), "during the journey an ambush is announced: run or fight");
+	Line(o, "iRunChance", std::to_string(runChance), "chance to get away, percent; lower for fast, big or many enemies and at night");
+	Line(o, "bJourneySpotlight", B(uiSpotlight), "shade the map outside a circle round the traveller");
+	Line(o, "bJourneyClock", B(uiClock), "show time passing (needs bSimulateTime)");
 
 	o += "\n[Pool]\n";
 	o += "; Enemies are the hostile actors that the active plugins place around the encounter point.\n";
@@ -345,6 +365,8 @@ void Settings::Save() const
 	Line(o, "bAllowOther", B(allowOther), "trolls, spriggans, modded creature types");
 	Line(o, "bAllowGiants", B(allowGiants), "giants leave travellers alone unless approached");
 	Line(o, "sPassiveCreatures", Join(passiveCreatures), "never spawned: words in the race or creature name");
+	Line(o, "sFastCreatures", Join(fastCreatures), "harder to run from");
+	Line(o, "sHugeCreatures", Join(hugeCreatures), "much harder to run from");
 	Line(o, "fScanRadius", Num(scanRadius), "widened automatically when nothing lives that close");
 	Line(o, "sFallbackPool", Join(fallbackPool), "Plugin.esp|0x123456 entries (NPC or leveled NPC) used when nothing else is found");
 
